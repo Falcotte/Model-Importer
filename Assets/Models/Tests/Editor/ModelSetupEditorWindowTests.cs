@@ -128,6 +128,74 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void Model_StoredPathsThatAreGone_ShowsWhatWillBeDoneInstead()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+            string texturePath = $"{_testAssets.Folder}/Gone.png";
+            string prefabPath = $"{_testAssets.Folder}/Gone.prefab";
+            SetUserData(path, ImporterUserData.Set(string.Empty, ModelSetup.OptionsUserDataKey,
+                $"kind=prop;look=lit;baseColor={texturePath};prefab={prefabPath}"));
+
+            _window.Model = Load(path);
+
+            Assert.That(_window.MissingPathNotice, Does.Contain($"'{texturePath}'").And.Contain("found by name"));
+            Assert.That(_window.MissingPathNotice, Does.Contain($"'{prefabPath}'").And.Contain("beside the model"));
+
+            _window.Prefab = Load(path);
+
+            Assert.That(_window.MissingPathNotice, Does.Not.Contain("Gone.prefab").And.Contain("Gone.png"));
+
+            _window.Model = null;
+
+            Assert.That(_window.MissingPathNotice, Is.Empty);
+        }
+
+        [Test]
+        public void RunModelSetup_AfterAMissingPath_DropsTheNotice()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+            SetUserData(path, ImporterUserData.Set(string.Empty, ModelSetup.OptionsUserDataKey,
+                $"kind=prop;look=lit;prefab={_testAssets.Folder}/Gone.prefab"));
+            _window.Model = Load(path);
+            Assert.That(_window.MissingPathNotice, Is.Not.Empty);
+
+            ModelSetupReport report = _window.RunModelSetup();
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(_window.MissingPathNotice, Is.Empty);
+        }
+
+        [Test]
+        public void ClipModel_WithAClipsPart_FillsTheClipOptionsUnlessTextWasTyped()
+        {
+            IReadOnlyList<string> paths = _testAssets.CopyAll("FigureClips.fbx", "Figure.fbx", "Crate.fbx");
+            SetUserData(paths[0], ImporterUserData.Set(string.Empty, ClipSetup.OptionsUserDataKey, "walk=loop"));
+            SetUserData(paths[1], ImporterUserData.Set(string.Empty, ClipSetup.OptionsUserDataKey, "idle=loop"));
+
+            _window.ClipModel = Load(paths[0]);
+
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("walk=loop"));
+
+            _window.ClipModel = Load(paths[1]);
+
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("idle=loop"));
+
+            _window.ClipModel = Load(paths[2]);
+
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("idle=loop"));
+
+            _window.ClipOptionsText = "walk=inPlace";
+            _window.ClipModel = Load(paths[0]);
+
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("walk=inPlace"));
+
+            _window.ClipOptionsText = string.Empty;
+            _window.ClipModel = Load(paths[1]);
+
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("idle=loop"));
+        }
+
+        [Test]
         public void RunModelSetup_Prop_SetsItUp()
         {
             _window.Model = Load(_testAssets.Copy("Crate.fbx"));

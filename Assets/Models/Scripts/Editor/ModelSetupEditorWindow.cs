@@ -102,15 +102,15 @@ namespace AngryKoala.Models
         internal GameObject ClipModel
         {
             get => _clipModel;
-            set => _clipModel = value;
+            set => ChooseClipModel(value);
         }
 
-        [SerializeField] private string _clipOptions = string.Empty;
+        [SerializeField] private string _clipOptionsText = string.Empty;
 
         internal string ClipOptionsText
         {
-            get => _clipOptions;
-            set => _clipOptions = value;
+            get => _clipOptionsText;
+            set => _clipOptionsText = value;
         }
 
         [SerializeField] private string _placeholderPath = "Assets/Placeholder.prefab";
@@ -131,6 +131,30 @@ namespace AngryKoala.Models
 
         [SerializeField] private string _reportText = string.Empty;
         internal string ReportText => _reportText;
+
+        // What the last setup of the chosen model used and cannot be loaded now.
+        internal string MissingPathNotice
+        {
+            get
+            {
+                string baseColorNotice = _baseColor == null && _missingBaseColorPath.Length > 0
+                    ? $"The base colour texture of the last setup is gone: '{_missingBaseColorPath}'. \"Set up " +
+                      "model\" will use the texture found by name."
+                    : string.Empty;
+                string prefabNotice = _prefab == null && _missingPrefabPath.Length > 0
+                    ? $"The prefab of the last setup is gone: '{_missingPrefabPath}'. \"Set up model\" will use the " +
+                      "prefab beside the model, under its name, and make it if there is none."
+                    : string.Empty;
+                string separator = baseColorNotice.Length > 0 && prefabNotice.Length > 0 ? "\n" : string.Empty;
+                return baseColorNotice + separator + prefabNotice;
+            }
+        }
+
+        [SerializeField] private string _missingBaseColorPath = string.Empty;
+        [SerializeField] private string _missingPrefabPath = string.Empty;
+
+        // Kept to tell text that was filled in from a clips file from text that a person typed.
+        [SerializeField] private string _filledClipOptionsText = string.Empty;
 
         [SerializeField] private bool _isModelSectionOpen = true;
         [SerializeField] private bool _isClipSectionOpen;
@@ -164,6 +188,7 @@ namespace AngryKoala.Models
         private GUIContent _createPlaceholderContent;
         private GUIContent _copyContent;
         private GUIContent _reportContent;
+        private GUIContent _reportTextContent;
 
         private const string _title = "Model Setup";
         private const float _reportHeight = 220f;
@@ -217,9 +242,15 @@ namespace AngryKoala.Models
         internal ModelSetupReport RunModelSetup()
         {
             string problem = GetModelProblem();
-            return Show(problem != null
+            ModelSetupReport report = problem != null
                 ? CreateFailedReport(problem)
-                : ModelSetup.SetUp(AssetDatabase.GetAssetPath(_model), BuildOptions()));
+                : ModelSetup.SetUp(AssetDatabase.GetAssetPath(_model), BuildOptions());
+            if (report.Succeeded)
+            {
+                ForgetMissingPaths();
+            }
+
+            return Show(report);
         }
 
         internal ModelSetupReport RunClipSetup()
@@ -230,7 +261,7 @@ namespace AngryKoala.Models
                 return Show(CreateFailedReport(problem));
             }
 
-            if (!ClipOptions.TryParse(_clipOptions, out ClipOptions options, out string error))
+            if (!ClipOptions.TryParse(_clipOptionsText, out ClipOptions options, out string error))
             {
                 return Show(CreateFailedReport($"clip options: {error}"));
             }
@@ -260,7 +291,40 @@ namespace AngryKoala.Models
             // These belong to one model; left over from another they would change its prefab.
             _baseColor = null;
             _prefab = null;
+            ForgetMissingPaths();
             FillFromModel();
+        }
+
+        private void ForgetMissingPaths()
+        {
+            _missingBaseColorPath = string.Empty;
+            _missingPrefabPath = string.Empty;
+        }
+
+        private void ChooseClipModel(GameObject clipModel)
+        {
+            if (_clipModel == clipModel)
+            {
+                return;
+            }
+
+            _clipModel = clipModel;
+            FillFromClipModel();
+        }
+
+        // The clip options the file was set up with last, unless that would throw away typed text.
+        private void FillFromClipModel()
+        {
+            if ((!string.IsNullOrEmpty(_clipOptionsText) && _clipOptionsText != _filledClipOptionsText)
+                || _clipModel == null
+                || AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(_clipModel)) is not ModelImporter importer
+                || !ImporterUserData.TryGet(importer.userData, ClipSetup.OptionsUserDataKey, out string text))
+            {
+                return;
+            }
+
+            _clipOptionsText = text;
+            _filledClipOptionsText = text;
         }
 
         // What the model was set up with last, if it was.
@@ -290,11 +354,13 @@ namespace AngryKoala.Models
             if (!string.IsNullOrEmpty(options.BaseColorPath))
             {
                 _baseColor = AssetDatabase.LoadAssetAtPath<Texture2D>(options.BaseColorPath);
+                _missingBaseColorPath = _baseColor == null ? options.BaseColorPath : string.Empty;
             }
 
             if (!string.IsNullOrEmpty(options.PrefabPath))
             {
                 _prefab = AssetDatabase.LoadAssetAtPath<GameObject>(options.PrefabPath);
+                _missingPrefabPath = _prefab == null ? options.PrefabPath : string.Empty;
             }
         }
 
@@ -414,6 +480,12 @@ namespace AngryKoala.Models
                 false, GUILayout.Height(EditorGUIUtility.singleLineHeight));
             _prefab = (GameObject)EditorGUILayout.ObjectField(_prefabContent, _prefab, typeof(GameObject), false);
 
+            string missingPathNotice = MissingPathNotice;
+            if (missingPathNotice.Length > 0)
+            {
+                EditorGUILayout.HelpBox(missingPathNotice, MessageType.Warning);
+            }
+
             if (DrawButton(_setUpModelContent, GetModelProblem()))
             {
                 RunModelSetup();
@@ -431,9 +503,15 @@ namespace AngryKoala.Models
                 return;
             }
 
-            _clipModel = (GameObject)EditorGUILayout.ObjectField(_clipModelContent, _clipModel, typeof(GameObject),
+            EditorGUI.BeginChangeCheck();
+            var clipModel = (GameObject)EditorGUILayout.ObjectField(_clipModelContent, _clipModel, typeof(GameObject),
                 false);
-            _clipOptions = EditorGUILayout.TextField(_clipOptionsContent, _clipOptions);
+            if (EditorGUI.EndChangeCheck())
+            {
+                ClipModel = clipModel;
+            }
+
+            _clipOptionsText = EditorGUILayout.TextField(_clipOptionsContent, _clipOptionsText);
 
             if (DrawButton(_setUpClipsContent, GetClipProblem()))
             {
@@ -476,7 +554,12 @@ namespace AngryKoala.Models
 
             _reportScrollPosition =
                 EditorGUILayout.BeginScrollView(_reportScrollPosition, GUILayout.Height(_reportHeight));
-            float height = _reportStyle.CalcHeight(new GUIContent(_reportText), position.width - _reportMargin);
+            if (_reportTextContent == null || _reportTextContent.text != _reportText)
+            {
+                _reportTextContent = new GUIContent(_reportText);
+            }
+
+            float height = _reportStyle.CalcHeight(_reportTextContent, position.width - _reportMargin);
             EditorGUILayout.SelectableLabel(_reportText, _reportStyle, GUILayout.Height(height));
             EditorGUILayout.EndScrollView();
         }
