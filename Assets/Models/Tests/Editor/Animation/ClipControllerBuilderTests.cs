@@ -150,6 +150,36 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void Build_StateWithAClipOfAnotherAsset_KeepsItAndSaysSo()
+        {
+            List<AnimationClip> clips = CreateClips("idle", "walk");
+            AnimationClip foreignClip = CreateClips("limp")[0];
+            AnimatorController controller = ClipControllerBuilder.Build(_controllerPath, clips, _report);
+            FindState(controller.layers[0].stateMachine, "walk").motion = foreignClip;
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            var report = new ModelSetupReport();
+
+            ClipControllerBuilder.Build(_controllerPath, clips, report);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(FindState(LoadStateMachine(), "walk").motion, Is.EqualTo(foreignClip));
+            Assert.That(FindState(LoadStateMachine(), "idle").motion, Is.EqualTo(clips[0]));
+            Assert.That(report.Lines, Has.Some.Contains("the state 'walk' keeps the clip 'limp'"));
+        }
+
+        [Test]
+        public void CheckTarget_NothingOrAController_CanBeUsed()
+        {
+            Assert.That(ClipControllerBuilder.CheckTarget(_controllerPath, _report), Is.True);
+
+            ClipControllerBuilder.Build(_controllerPath, CreateClips("idle"), _report);
+
+            Assert.That(ClipControllerBuilder.CheckTarget(_controllerPath, _report), Is.True);
+            Assert.That(_report.Succeeded, Is.True, _report.Failure);
+        }
+
+        [Test]
         public void Build_OtherAssetAtThePath_FailsAndKeepsIt()
         {
             AssetDatabase.CreateAsset(new AnimationClip(), _controllerPath);

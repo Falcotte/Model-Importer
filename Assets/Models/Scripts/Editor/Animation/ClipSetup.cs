@@ -14,10 +14,14 @@ namespace AngryKoala.Models
     /// </summary>
     internal static class ClipSetup
     {
+        internal const string OptionsUserDataKey = "Clips";
+
         private const string _assetsPrefix = "Assets/";
         private const string _packagesPrefix = "Packages/";
         private const string _previewClipPrefix = "__preview__";
         private const string _numberFormat = "0.###";
+
+        private static readonly char[] _userDataBrackets = { '[', ']' };
 
         /// <summary>
         /// Without an avatar model the clips file makes its own avatar; without a prefab path no prefab gets the
@@ -53,6 +57,12 @@ namespace AngryKoala.Models
                 return;
             }
 
+            string controllerPath = ClipControllerBuilder.GetControllerPath(clipModelPath);
+            if (!ClipControllerBuilder.CheckTarget(controllerPath, report))
+            {
+                return;
+            }
+
             report.ModelPath = clipModelPath;
             ApplyRig(importer, avatarImporter, sourceAvatar);
             report.ImportScale = importer.globalScale;
@@ -78,7 +88,11 @@ namespace AngryKoala.Models
 
             DescribeClips(clips, options, report);
 
-            string controllerPath = ClipControllerBuilder.GetControllerPath(clipModelPath);
+            if (!CheckHumanMotion(clipModelPath, clips, report))
+            {
+                return;
+            }
+
             AnimatorController controller = ClipControllerBuilder.Build(controllerPath, clips, report);
             if (controller == null)
             {
@@ -104,6 +118,23 @@ namespace AngryKoala.Models
 
             report.Complete($"{Path.GetFileNameWithoutExtension(clipModelPath)} set up with the clips " +
                             $"{string.Join(", ", clipNames)}, controller {controllerPath}");
+        }
+
+        /// <summary>
+        /// Returns false after <see cref="ModelSetupReport.Fail"/> when no clip is human motion. A copied avatar
+        /// that does not fit the file can end in such clips.
+        /// </summary>
+        internal static bool CheckHumanMotion(string clipModelPath, List<AnimationClip> clips,
+            ModelSetupReport report)
+        {
+            if (clips.Exists(clip => clip.isHumanMotion))
+            {
+                return true;
+            }
+
+            report.Fail($"none of the clips is human motion, so no controller was made: check that " +
+                        $"'{clipModelPath}' has the skeleton of the avatar");
+            return false;
         }
 
         private static bool TryGetImporter(string clipModelPath, ModelSetupReport report, out ModelImporter importer)
@@ -195,6 +226,8 @@ namespace AngryKoala.Models
             }
 
             importer.clipAnimations = clipAnimations.ToArray();
+            StoreOptions(importer, options, report);
+            EditorUtility.SetDirty(importer);
             importer.SaveAndReimport();
 
             Dictionary<string, AnimationClip> clipsByName = LoadClips(clipModelPath);
@@ -222,6 +255,20 @@ namespace AngryKoala.Models
             }
 
             return true;
+        }
+
+        // So that the window can offer them again for this file.
+        private static void StoreOptions(ModelImporter importer, ClipOptions options, ModelSetupReport report)
+        {
+            string text = options.ToText();
+            if (text.IndexOfAny(_userDataBrackets) >= 0)
+            {
+                importer.userData = ImporterUserData.Remove(importer.userData, OptionsUserDataKey);
+                report.Warn("the clip options hold '[' or ']', so they are not stored with the clips file");
+                return;
+            }
+
+            importer.userData = ImporterUserData.Set(importer.userData, OptionsUserDataKey, text);
         }
 
         // The settings that are there are kept, with the default entry of every take that they do not have.

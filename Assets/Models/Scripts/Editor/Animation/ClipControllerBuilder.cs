@@ -10,7 +10,7 @@ namespace AngryKoala.Models
     /// <summary>
     /// The controller of a clips file: one state per clip, named after it, and no transitions. A controller that
     /// exists is kept, with only the missing states added and the motions of the matching ones set. A matching
-    /// state that holds something other than a clip keeps it.
+    /// state that holds something other than a clip, or a clip of another file, keeps it.
     /// </summary>
     internal static class ClipControllerBuilder
     {
@@ -30,6 +30,32 @@ namespace AngryKoala.Models
             }
 
             return Path.ChangeExtension(clipModelPath, _controllerExtension);
+        }
+
+        /// <summary>
+        /// Returns false after <see cref="ModelSetupReport.Fail"/> when what is at the path cannot be used as the
+        /// controller. Changes nothing, so it can be asked before anything else is changed.
+        /// </summary>
+        public static bool CheckTarget(string controllerPath, ModelSetupReport report)
+        {
+            if (controllerPath == null)
+            {
+                throw new ArgumentNullException(nameof(controllerPath));
+            }
+
+            if (report == null)
+            {
+                throw new ArgumentNullException(nameof(report));
+            }
+
+            if (!File.Exists(controllerPath)
+                || AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath) != null)
+            {
+                return true;
+            }
+
+            FailOnTarget(controllerPath, report);
+            return false;
         }
 
         /// <summary>
@@ -56,8 +82,7 @@ namespace AngryKoala.Models
             AnimatorController controller = LoadOrCreate(controllerPath);
             if (controller == null)
             {
-                report.Fail($"'{controllerPath}' cannot be used as the animator controller, and what is there is " +
-                            "not replaced");
+                FailOnTarget(controllerPath, report);
                 return null;
             }
 
@@ -95,6 +120,15 @@ namespace AngryKoala.Models
                         continue;
                     }
 
+                    // So is a clip of another file: someone gave the state that one.
+                    if (state.motion != null
+                        && AssetDatabase.GetAssetPath(state.motion) != AssetDatabase.GetAssetPath(clip))
+                    {
+                        report.Add($"controller: the state '{state.name}' keeps the clip '{state.motion.name}' of " +
+                                   $"'{AssetDatabase.GetAssetPath(state.motion)}'");
+                        continue;
+                    }
+
                     if (state.motion != clip)
                     {
                         state.motion = clip;
@@ -121,6 +155,12 @@ namespace AngryKoala.Models
             string defaultName = stateMachine.defaultState != null ? stateMachine.defaultState.name : string.Empty;
             report.Add($"controller: {controllerPath}, default state '{defaultName}'");
             return controller;
+        }
+
+        private static void FailOnTarget(string controllerPath, ModelSetupReport report)
+        {
+            report.Fail($"'{controllerPath}' cannot be used as the animator controller, and what is there is " +
+                        "not replaced");
         }
 
         private static AnimatorController LoadOrCreate(string controllerPath)

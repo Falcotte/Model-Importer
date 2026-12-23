@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
 
 namespace AngryKoala.Models.Tests
 {
@@ -303,6 +304,103 @@ namespace AngryKoala.Models.Tests
             Assert.That(_report.Failure, Does.Contain("no Animator"));
             Assert.That(DescribeImporter(_clipsPath), Is.EqualTo(before));
             Assert.That(LoadController(_clipsPath), Is.Null);
+        }
+
+        [Test]
+        public void Run_OtherAssetAtTheControllerPath_FailsBeforeChangingAnything()
+        {
+            AssetDatabase.CreateAsset(new AnimationClip(), ClipControllerBuilder.GetControllerPath(_clipsPath));
+            string before = DescribeImporter(_clipsPath);
+            string userData = GetImporter(_clipsPath).userData;
+            var options = new ClipOptions();
+            options.Set("walk", ClipFlags.Loop);
+
+            Run(null, options, null);
+
+            Assert.That(_report.Failure, Does.Contain("not replaced"));
+            Assert.That(DescribeImporter(_clipsPath), Is.EqualTo(before));
+            Assert.That(GetImporter(_clipsPath).userData, Is.EqualTo(userData));
+        }
+
+        [Test]
+        public void Run_StateWithAnotherClipOfTheFile_GetsItsOwnBack()
+        {
+            Run(null, null, null);
+            AnimatorController controller = LoadController(_clipsPath);
+            ChildAnimatorState[] states = controller.layers[0].stateMachine.states;
+            states[1].state.motion = states[0].state.motion;
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            _report = new ModelSetupReport();
+
+            Run(null, null, null);
+
+            AssertDone();
+            AnimatorState walk = LoadController(_clipsPath).layers[0].stateMachine.states[1].state;
+            Assert.That(walk.motion.name, Is.EqualTo("walk"));
+        }
+
+        // No fixture gives such clips, so the check is asked with clips made here.
+        [Test]
+        public void CheckHumanMotion_NoClipIsHumanMotion_Fails()
+        {
+            var clips = new List<AnimationClip> { new(), new() };
+
+            bool hasHumanMotion = ClipSetup.CheckHumanMotion(_clipsPath, clips, _report);
+            clips.ForEach(Object.DestroyImmediate);
+
+            Assert.That(hasHumanMotion, Is.False);
+            Assert.That(_report.Failure, Does.Contain("none of the clips is human motion"));
+        }
+
+        [Test]
+        public void CheckHumanMotion_OneClipIsHumanMotion_Passes()
+        {
+            Run(null, null, null);
+            var otherClip = new AnimationClip();
+            AnimationClip humanClip = AssetDatabase.LoadAllAssetsAtPath(_clipsPath).OfType<AnimationClip>()
+                .First(clip => clip.isHumanMotion);
+            var report = new ModelSetupReport();
+
+            bool hasHumanMotion = ClipSetup.CheckHumanMotion(_clipsPath,
+                new List<AnimationClip> { otherClip, humanClip }, report);
+            Object.DestroyImmediate(otherClip);
+
+            Assert.That(hasHumanMotion, Is.True);
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+        }
+
+        [Test]
+        public void Run_Options_AreStoredWithTheClipsFile()
+        {
+            ModelImporter importer = GetImporter(_clipsPath);
+            importer.userData = "other text";
+            EditorUtility.SetDirty(importer);
+            importer.SaveAndReimport();
+            Assert.That(ClipOptions.TryParse("walk = loop, centered|idle", out ClipOptions options, out string error),
+                Is.True, error);
+
+            Run(null, options, null);
+
+            AssertDone();
+            string userData = GetImporter(_clipsPath).userData;
+            Assert.That(ImporterUserData.TryGet(userData, ClipSetup.OptionsUserDataKey, out string text), Is.True);
+            Assert.That(text, Is.EqualTo("walk=loop,centred|idle"));
+            Assert.That(userData, Does.Contain("other text"));
+        }
+
+        [Test]
+        public void Run_OptionsWithABracket_WarnsAndStoresNone()
+        {
+            var options = new ClipOptions();
+            options.Set("walk[1]", ClipFlags.Loop);
+
+            Run(null, options, null);
+
+            AssertDone();
+            Assert.That(_report.Warnings, Has.Some.Contains("not stored"));
+            Assert.That(ImporterUserData.TryGet(GetImporter(_clipsPath).userData, ClipSetup.OptionsUserDataKey,
+                out _), Is.False);
         }
 
         private void Run(string avatarModelPath, ClipOptions options, string prefabPath)
