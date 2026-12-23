@@ -9,7 +9,8 @@ namespace AngryKoala.Models
 {
     /// <summary>
     /// The controller of a clips file: one state per clip, named after it, and no transitions. A controller that
-    /// exists is kept, with only the missing states added and the motions of the matching ones set.
+    /// exists is kept, with only the missing states added and the motions of the matching ones set. A matching
+    /// state that holds something other than a clip keeps it.
     /// </summary>
     internal static class ClipControllerBuilder
     {
@@ -86,6 +87,14 @@ namespace AngryKoala.Models
 
                 foreach (AnimatorState state in states)
                 {
+                    // Anything but a clip, such as a blend tree, was put there by someone and is worth keeping.
+                    if (state.motion != null && state.motion is not AnimationClip)
+                    {
+                        report.Add($"controller: the state '{state.name}' holds a {state.motion.GetType().Name}, " +
+                                   "not a clip, so it is left as it is");
+                        continue;
+                    }
+
                     if (state.motion != clip)
                     {
                         state.motion = clip;

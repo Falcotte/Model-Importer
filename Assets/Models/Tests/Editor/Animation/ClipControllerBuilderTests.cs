@@ -130,6 +130,26 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void Build_StateWithABlendTree_LeavesItAndSaysSo()
+        {
+            List<AnimationClip> clips = CreateClips("idle", "walk");
+            AnimatorController controller = ClipControllerBuilder.Build(_controllerPath, clips, _report);
+            var blendTree = new BlendTree { name = "blend" };
+            AssetDatabase.AddObjectToAsset(blendTree, controller);
+            FindState(controller.layers[0].stateMachine, "walk").motion = blendTree;
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            var report = new ModelSetupReport();
+
+            ClipControllerBuilder.Build(_controllerPath, clips, report);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(FindState(LoadStateMachine(), "walk").motion, Is.EqualTo(blendTree));
+            Assert.That(FindState(LoadStateMachine(), "idle").motion, Is.EqualTo(clips[0]));
+            Assert.That(report.Lines, Has.Some.Contains("the state 'walk' holds a BlendTree"));
+        }
+
+        [Test]
         public void Build_OtherAssetAtThePath_FailsAndKeepsIt()
         {
             AssetDatabase.CreateAsset(new AnimationClip(), _controllerPath);
