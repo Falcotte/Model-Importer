@@ -291,6 +291,20 @@ namespace AngryKoala.Models.Tests
             Assert.That(LoadController(_clipsPath), Is.Null);
         }
 
+        [Test]
+        public void Run_PrefabWithoutAnAnimator_FailsBeforeChangingAnything()
+        {
+            string prefabPath = $"{_testAssets.Folder}/Stand.prefab";
+            WrapperPrefab.CreatePlaceholder(prefabPath, Vector3.one, new ModelSetupReport());
+            string before = DescribeImporter(_clipsPath);
+
+            Run(null, null, prefabPath);
+
+            Assert.That(_report.Failure, Does.Contain("no Animator"));
+            Assert.That(DescribeImporter(_clipsPath), Is.EqualTo(before));
+            Assert.That(LoadController(_clipsPath), Is.Null);
+        }
+
         private void Run(string avatarModelPath, ClipOptions options, string prefabPath)
         {
             ClipSetup.Run(_clipsPath, avatarModelPath, options, prefabPath, _report);

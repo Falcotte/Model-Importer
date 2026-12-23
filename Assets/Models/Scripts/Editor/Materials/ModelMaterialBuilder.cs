@@ -17,6 +17,54 @@ namespace AngryKoala.Models
         private const float _centimetresPerMetre = 100f;
 
         /// <summary>
+        /// Returns false after <see cref="ModelSetupReport.Fail"/> when the material cannot be made. Changes
+        /// nothing, so it can be asked before anything else is changed.
+        /// </summary>
+        public static bool CheckInputs(string modelPath, ModelSetupOptions options, ModelSetupReport report)
+        {
+            if (modelPath == null)
+            {
+                throw new ArgumentNullException(nameof(modelPath));
+            }
+
+            if (options == null)
+            {
+                throw new ArgumentNullException(nameof(options));
+            }
+
+            if (report == null)
+            {
+                throw new ArgumentNullException(nameof(report));
+            }
+
+            string shaderName = GetShaderName(options);
+            if (Shader.Find(shaderName) == null)
+            {
+                string source = options.Look == ModelLook.Cel
+                    ? "the Shaders folder of this package"
+                    : "the Universal RP package";
+                report.Fail($"the shader '{shaderName}' is not found, it comes with {source}");
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(options.BaseColorPath) && !IsProjectTexture(options.BaseColorPath))
+            {
+                report.Fail($"baseColor: no texture under {_assetsPrefix} at '{options.BaseColorPath}'");
+                return false;
+            }
+
+            // Creating would replace whatever else is there.
+            string materialPath = GetMaterialPath(modelPath);
+            if (File.Exists(materialPath) && AssetDatabase.LoadAssetAtPath<Material>(materialPath) == null)
+            {
+                report.Fail($"'{materialPath}' is there but is not a material that can be loaded");
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Returns null after <see cref="ModelSetupReport.Fail"/>.
         /// </summary>
         public static Material Build(string modelPath, ModelSetupOptions options, ModelSetupReport report)
@@ -36,21 +84,14 @@ namespace AngryKoala.Models
                 throw new ArgumentNullException(nameof(report));
             }
 
-            bool isCel = options.Look == ModelLook.Cel;
-            string shaderName = isCel ? ModelShaders.ToonOutlineName : ModelShaders.LitName;
-            Shader shader = Shader.Find(shaderName);
-            if (shader == null)
+            if (!CheckInputs(modelPath, options, report))
             {
-                string source = isCel ? "the Shaders folder of this package" : "the Universal RP package";
-                report.Fail($"the shader '{shaderName}' is not found, it comes with {source}");
                 return null;
             }
 
-            if (!string.IsNullOrEmpty(options.BaseColorPath) && !IsProjectTexture(options.BaseColorPath))
-            {
-                report.Fail($"baseColor: no texture under {_assetsPrefix} at '{options.BaseColorPath}'");
-                return null;
-            }
+            bool isCel = options.Look == ModelLook.Cel;
+            string shaderName = GetShaderName(options);
+            Shader shader = Shader.Find(shaderName);
 
             TextureSet textures = TextureSet.Find(modelPath, report);
             string baseColorPath = string.IsNullOrEmpty(options.BaseColorPath)
@@ -62,11 +103,7 @@ namespace AngryKoala.Models
                 report.Warn("no base colour texture is found, the material is left without one");
             }
 
-            Material material = LoadOrCreate(modelPath, shader, report);
-            if (material == null)
-            {
-                return null;
-            }
+            Material material = LoadOrCreate(modelPath, shader);
 
             material.SetTexture(ModelShaders.BaseMapId, LoadTexture(baseColorPath));
 
@@ -99,11 +136,20 @@ namespace AngryKoala.Models
             return path.StartsWith(_assetsPrefix, StringComparison.Ordinal) && LoadTexture(path) != null;
         }
 
-        private static Material LoadOrCreate(string modelPath, Shader shader, ModelSetupReport report)
+        private static string GetShaderName(ModelSetupOptions options)
+        {
+            return options.Look == ModelLook.Cel ? ModelShaders.ToonOutlineName : ModelShaders.LitName;
+        }
+
+        private static string GetMaterialPath(string modelPath)
         {
             string folder = Path.GetDirectoryName(modelPath)?.Replace('\\', '/');
-            string materialPath = $"{folder}/{Path.GetFileNameWithoutExtension(modelPath)}{_materialExtension}";
+            return $"{folder}/{Path.GetFileNameWithoutExtension(modelPath)}{_materialExtension}";
+        }
 
+        private static Material LoadOrCreate(string modelPath, Shader shader)
+        {
+            string materialPath = GetMaterialPath(modelPath);
             var material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
             if (material != null)
             {
@@ -113,13 +159,6 @@ namespace AngryKoala.Models
                 }
 
                 return material;
-            }
-
-            // Creating would replace whatever else is there.
-            if (File.Exists(materialPath))
-            {
-                report.Fail($"'{materialPath}' is there but is not a material that can be loaded");
-                return null;
             }
 
             material = new Material(shader);

@@ -96,7 +96,7 @@ namespace AngryKoala.Models
                 throw new ArgumentNullException(nameof(report));
             }
 
-            if (!CheckPath(prefabPath, report))
+            if (!CheckModelTarget(prefabPath, report))
             {
                 return;
             }
@@ -110,15 +110,6 @@ namespace AngryKoala.Models
 
             if (File.Exists(prefabPath))
             {
-                // A variant takes its model from its base prefab, where it cannot be replaced.
-                var prefabAsset = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
-                if (prefabAsset != null && PrefabUtility.GetPrefabAssetType(prefabAsset) == PrefabAssetType.Variant)
-                {
-                    report.Fail($"'{prefabPath}' is a prefab variant, so its model cannot be replaced: give the " +
-                                "prefab it is a variant of, or another prefab path");
-                    return;
-                }
-
                 ReplaceModel(prefabPath, modelAsset, material, options, report);
                 return;
             }
@@ -151,28 +142,15 @@ namespace AngryKoala.Models
                 throw new ArgumentNullException(nameof(report));
             }
 
-            if (!CheckPath(prefabPath, report))
+            if (!CheckControllerTarget(prefabPath, report))
             {
-                return;
-            }
-
-            if (!File.Exists(prefabPath))
-            {
-                report.Fail($"no prefab at '{prefabPath}'");
                 return;
             }
 
             GameObject root = PrefabUtility.LoadPrefabContents(prefabPath);
             try
             {
-                Transform model = root.transform.Find(ModelChildName);
-                if (model == null || !model.TryGetComponent(out Animator animator))
-                {
-                    report.Fail($"'{prefabPath}' has no Animator on a child '{ModelChildName}', so it cannot take " +
-                                "a controller: set its model up as a character first");
-                    return;
-                }
-
+                var animator = root.transform.Find(ModelChildName).GetComponent<Animator>();
                 animator.runtimeAnimatorController = controller;
                 Save(root, prefabPath, report);
             }
@@ -180,6 +158,93 @@ namespace AngryKoala.Models
             {
                 PrefabUtility.UnloadPrefabContents(root);
             }
+        }
+
+        /// <summary>
+        /// Returns false after <see cref="ModelSetupReport.Fail"/> when a model cannot be put into a prefab at the
+        /// path. Changes nothing, so it can be asked before anything else is changed.
+        /// </summary>
+        internal static bool CheckModelTarget(string prefabPath, ModelSetupReport report)
+        {
+            if (report == null)
+            {
+                throw new ArgumentNullException(nameof(report));
+            }
+
+            if (!CheckPath(prefabPath, report))
+            {
+                return false;
+            }
+
+            if (!File.Exists(prefabPath))
+            {
+                return true;
+            }
+
+            var prefabAsset = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefabAsset == null)
+            {
+                report.Fail($"'{prefabPath}' cannot be loaded as a prefab");
+                return false;
+            }
+
+            // A variant takes its model from its base prefab, where it cannot be replaced.
+            if (PrefabUtility.GetPrefabAssetType(prefabAsset) == PrefabAssetType.Variant)
+            {
+                report.Fail($"'{prefabPath}' is a prefab variant, so its model cannot be replaced: give the " +
+                            "prefab it is a variant of, or another prefab path");
+                return false;
+            }
+
+            if (prefabAsset.transform.Find(ModelChildName) == null
+                && (prefabAsset.transform.childCount > 0 || prefabAsset.GetComponents<Component>().Length > 1))
+            {
+                report.Fail($"'{prefabPath}' is not a wrapper made by this package: it has no child " +
+                            $"'{ModelChildName}' but holds other things");
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Returns false after <see cref="ModelSetupReport.Fail"/> when there is no prefab there that can take a
+        /// controller. Changes nothing, so it can be asked before anything else is changed.
+        /// </summary>
+        internal static bool CheckControllerTarget(string prefabPath, ModelSetupReport report)
+        {
+            if (report == null)
+            {
+                throw new ArgumentNullException(nameof(report));
+            }
+
+            if (!CheckPath(prefabPath, report))
+            {
+                return false;
+            }
+
+            if (!File.Exists(prefabPath))
+            {
+                report.Fail($"no prefab at '{prefabPath}'");
+                return false;
+            }
+
+            var prefabAsset = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefabAsset == null)
+            {
+                report.Fail($"'{prefabPath}' cannot be loaded as a prefab");
+                return false;
+            }
+
+            Transform model = prefabAsset.transform.Find(ModelChildName);
+            if (model == null || !model.TryGetComponent(out Animator _))
+            {
+                report.Fail($"'{prefabPath}' has no Animator on a child '{ModelChildName}', so it cannot take a " +
+                            "controller: set its model up as a character first");
+                return false;
+            }
+
+            return true;
         }
 
         private static void ReplaceModel(string prefabPath, GameObject modelAsset, Material material,
@@ -198,12 +263,6 @@ namespace AngryKoala.Models
                     }
 
                     Object.DestroyImmediate(model.gameObject);
-                }
-                else if (root.transform.childCount > 0 || root.GetComponents<Component>().Length > 1)
-                {
-                    report.Fail($"'{prefabPath}' is not a wrapper made by this package: it has no child " +
-                                $"'{ModelChildName}' but holds other things");
-                    return;
                 }
 
                 GameObject newModel = AddModel(root, modelAsset, material, options);

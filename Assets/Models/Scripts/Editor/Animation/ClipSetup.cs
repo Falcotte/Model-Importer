@@ -48,9 +48,8 @@ namespace AngryKoala.Models
             }
 
             bool setsPrefab = !string.IsNullOrEmpty(prefabPath);
-            if (setsPrefab && !File.Exists(prefabPath))
+            if (setsPrefab && !WrapperPrefab.CheckControllerTarget(prefabPath, report))
             {
-                report.Fail($"no prefab at '{prefabPath}'");
                 return;
             }
 
