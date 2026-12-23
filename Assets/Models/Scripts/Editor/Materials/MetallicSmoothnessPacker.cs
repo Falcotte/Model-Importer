@@ -15,6 +15,7 @@ namespace AngryKoala.Models
         // Marks a picture as written here, so that it is packed anew rather than taken for one that was delivered.
         private const string _userDataKey = "Packed";
         private const string _fileSuffix = "_MetallicSmoothness.png";
+        private const byte _fullChannelValue = byte.MaxValue;
 
         public static string GetPath(string modelPath)
         {
@@ -83,8 +84,8 @@ namespace AngryKoala.Models
 
             for (int index = 0; index < packedPixels.Length; index++)
             {
-                packedPixels[index] = new Color32(metallicPixels[index].r, 255, 0,
-                    (byte)(255 - roughnessPixels[index].r));
+                packedPixels[index] = new Color32(metallicPixels[index].r, _fullChannelValue, 0,
+                    (byte)(_fullChannelValue - roughnessPixels[index].r));
             }
 
             var packed = new Texture2D(metallic.width, metallic.height, TextureFormat.RGBA32, false, true);

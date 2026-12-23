@@ -42,6 +42,7 @@ namespace AngryKoala.Models
         private const long _largestCellInsertionCount = 4000000;
         private const int _largestTriangleCount = 200000;
         private const float _axisLengthTolerance = 0.01f;
+        private const int _cornersPerTriangle = 3;
 
         public static string Bake(IReadOnlyList<OutlineBakeTarget> targets, OutlineBakeSettings settings,
             List<string> warnings)
@@ -80,7 +81,7 @@ namespace AngryKoala.Models
                 return report.ToString();
             }
 
-            int triangleCount = triangles.Count / 3;
+            int triangleCount = triangles.Count / _cornersPerTriangle;
             if (triangleCount > _largestTriangleCount)
             {
                 string message = $"outline bake skipped, the meshes have {triangleCount} triangles in all and the " +
@@ -136,8 +137,8 @@ namespace AngryKoala.Models
 
             report.AppendLine(
                 $"all baked meshes: {allPositions.Length} vertices at {pointCount} positions, " +
-                $"{pointTriangles.Length / 3} triangles; positions without a reliable outline normal " +
-                $"{unreliablePoints}; width scale {DescribeScales(scales)}; {stopwatch.ElapsedMilliseconds} ms");
+                $"{pointTriangles.Length / _cornersPerTriangle} triangles; positions without a reliable outline " +
+                $"normal {unreliablePoints}; width scale {DescribeScales(scales)}; {stopwatch.ElapsedMilliseconds} ms");
 
             return report.ToString();
         }
@@ -167,7 +168,7 @@ namespace AngryKoala.Models
             }
 
             int[] meshTriangles = CollectTriangleIndices(mesh, out int skippedSubMeshes);
-            if (meshTriangles.Length < 3)
+            if (meshTriangles.Length < _cornersPerTriangle)
             {
                 Skip($"mesh '{mesh.name}': skipped, it has no triangle sub mesh ({skippedSubMeshes} sub meshes " +
                      "of another topology)", report, warnings);
@@ -198,7 +199,7 @@ namespace AngryKoala.Models
             }
 
             part = new MeshPart(mesh, firstVertex, firstTriangleIndex, normals, tangents, hasTangents,
-                meshTriangles.Length / 3, skippedSubMeshes);
+                meshTriangles.Length / _cornersPerTriangle, skippedSubMeshes);
             return true;
         }
 
@@ -240,7 +241,7 @@ namespace AngryKoala.Models
             }
 
             // A mirroring turns the triangles inside out; this keeps their faces on the same side.
-            for (int index = 0; index < triangles.Length; index += 3)
+            for (int index = 0; index < triangles.Length; index += _cornersPerTriangle)
             {
                 (triangles[index + 1], triangles[index + 2]) = (triangles[index + 2], triangles[index + 1]);
             }
@@ -397,7 +398,8 @@ namespace AngryKoala.Models
         private static void AddPointTriangles(List<int> triangles, int firstIndex, int triangleCount, int[] points,
             List<int> result)
         {
-            for (int index = firstIndex; index < firstIndex + triangleCount * 3; index += 3)
+            int endIndex = firstIndex + triangleCount * _cornersPerTriangle;
+            for (int index = firstIndex; index < endIndex; index += _cornersPerTriangle)
             {
                 int first = points[triangles[index]];
                 int second = points[triangles[index + 1]];
@@ -468,7 +470,7 @@ namespace AngryKoala.Models
         private static void AccumulateFaceNormals(MeshPart part, float sign, Vector3[] pointPositions,
             int[] pointTriangles, Vector3[] normalSums, float[] totalWeights)
         {
-            for (int index = part.FirstPointTriangle; index < part.PointTriangleEnd; index += 3)
+            for (int index = part.FirstPointTriangle; index < part.PointTriangleEnd; index += _cornersPerTriangle)
             {
                 int first = pointTriangles[index];
                 int second = pointTriangles[index + 1];
@@ -596,7 +598,7 @@ namespace AngryKoala.Models
                     counts[point] = 1;
                 }
 
-                for (int index = 0; index < pointTriangles.Length; index += 3)
+                for (int index = 0; index < pointTriangles.Length; index += _cornersPerTriangle)
                 {
                     int first = pointTriangles[index];
                     int second = pointTriangles[index + 1];
@@ -717,7 +719,7 @@ namespace AngryKoala.Models
                     _cellSize *= 2f;
                 }
 
-                for (int index = 0; index < pointTriangles.Length; index += 3)
+                for (int index = 0; index < pointTriangles.Length; index += _cornersPerTriangle)
                 {
                     GetTriangleCells(index, out Vector3Int lowest, out Vector3Int highest);
 
@@ -757,7 +759,8 @@ namespace AngryKoala.Models
                 for (int ray = 0; ray < _coneRayCount; ray++)
                 {
                     float turn = ray * 2f * Mathf.PI / _coneRayCount;
-                    Vector3 tilted = direction * along + (side * Mathf.Cos(turn) + otherSide * Mathf.Sin(turn)) * across;
+                    Vector3 sideways = side * Mathf.Cos(turn) + otherSide * Mathf.Sin(turn);
+                    Vector3 tilted = direction * along + sideways * across;
                     nearest = Mathf.Min(nearest, Cast(origin, tilted, start, range, ignoredPoint));
                 }
 
@@ -767,7 +770,7 @@ namespace AngryKoala.Models
             private long CountCellInsertions()
             {
                 long total = 0;
-                for (int index = 0; index < _pointTriangles.Length; index += 3)
+                for (int index = 0; index < _pointTriangles.Length; index += _cornersPerTriangle)
                 {
                     GetTriangleCells(index, out Vector3Int lowest, out Vector3Int highest);
                     total += (long)(highest.x - lowest.x + 1) * (highest.y - lowest.y + 1) *
