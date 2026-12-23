@@ -395,6 +395,30 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void SetUp_CelWithABakeProblem_PassesItOnAsAWarning()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+            ModelImporter importer = GetImporter(path);
+            importer.importTangents = ModelImporterTangents.None;
+            importer.SaveAndReimport();
+
+            ModelSetupReport report = SetUpDone(path, "kind=prop;look=cel");
+
+            Assert.That(report.Warnings, Has.Some.StartsWith("outline: ").And.Contains("no tangents"));
+            Assert.That(report.ToText(), Does.Contain("warning: outline: "));
+        }
+
+        [Test]
+        public void SetUp_CelWithoutABakeProblem_HasNoOutlineWarning()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+
+            ModelSetupReport report = SetUpDone(path, "kind=prop;look=cel;pivot=bottom");
+
+            Assert.That(report.Warnings, Has.None.StartsWith("outline: "));
+        }
+
+        [Test]
         public void SetUp_ResizedAfterTheClips_KeepsTheControllerAndWarns()
         {
             IReadOnlyList<string> paths = _testAssets.CopyAll("Figure.fbx", "FigureClips.fbx");

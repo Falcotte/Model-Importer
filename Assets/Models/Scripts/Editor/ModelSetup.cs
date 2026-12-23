@@ -158,7 +158,7 @@ namespace AngryKoala.Models
             ApplyUserData(importer, options, report);
 
             // Emptied first, so that the report of an earlier bake is not taken for that of this one.
-            OutlinePostprocessor.LastReport = string.Empty;
+            OutlinePostprocessor.ClearLast();
             EditorUtility.SetDirty(importer);
             importer.SaveAndReimport();
 
@@ -305,6 +305,12 @@ namespace AngryKoala.Models
             foreach (string line in lines)
             {
                 report.Add($"outline: {line}");
+            }
+
+            // A mesh left out or a bake that went wrong still ends in a set up model, so it has to stand out.
+            foreach (string warning in OutlinePostprocessor.LastWarnings)
+            {
+                report.Warn($"outline: {warning}");
             }
         }
 

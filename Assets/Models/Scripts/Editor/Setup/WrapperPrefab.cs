@@ -47,7 +47,9 @@ namespace AngryKoala.Models
 
             if (!IsAboveZero(size.x) || !IsAboveZero(size.y) || !IsAboveZero(size.z))
             {
-                report.Fail($"every part of the size must be above 0, not {size.x} x {size.y} x {size.z}");
+                report.Fail("every part of the size must be above 0, not " +
+                            $"{KeyValueText.FormatNumber(size.x)} x {KeyValueText.FormatNumber(size.y)} x " +
+                            $"{KeyValueText.FormatNumber(size.z)}");
                 return;
             }
 

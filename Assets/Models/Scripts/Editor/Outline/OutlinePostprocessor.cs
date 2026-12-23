@@ -16,9 +16,23 @@ namespace AngryKoala.Models
 
         public static string LastReport { get; internal set; } = string.Empty;
 
+        /// <summary>
+        /// What the last bake left out or could not do well. Empty after a bake without a problem.
+        /// </summary>
+        public static IReadOnlyList<string> LastWarnings => _lastWarnings;
+
+        private static readonly List<string> _lastWarnings = new();
+
         private const uint _version = 2; // Raise whenever the baked output changes; this re-imports every model.
 
         public override uint GetVersion() => _version;
+
+        // So that what an earlier bake said is not taken for what the next one says.
+        internal static void ClearLast()
+        {
+            LastReport = string.Empty;
+            _lastWarnings.Clear();
+        }
 
         private void OnPostprocessModel(GameObject root)
         {
@@ -27,11 +41,12 @@ namespace AngryKoala.Models
                 return;
             }
 
-            LastReport = string.Empty;
+            ClearLast();
 
             if (!OutlineBakeSettings.TryParse(settingsText, out OutlineBakeSettings settings, out string error))
             {
                 LastReport = $"outline bake of {assetPath} skipped, bad settings: {error}";
+                _lastWarnings.Add(LastReport);
                 context.LogImportWarning(LastReport);
                 return;
             }
@@ -49,11 +64,13 @@ namespace AngryKoala.Models
             {
                 string message = $"outline bake of {assetPath} failed: {exception.Message}";
                 report.AppendLine(message);
+                _lastWarnings.Add(message);
                 context.LogImportError(message);
             }
 
             foreach (string warning in warnings)
             {
+                _lastWarnings.Add(warning);
                 context.LogImportWarning(warning);
             }
 

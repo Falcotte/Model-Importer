@@ -63,6 +63,7 @@ namespace AngryKoala.Models.Tests
 
             Assert.That(OutlinePostprocessor.LastReport, Does.Contain($"outline bake of {path}"));
             Assert.That(OutlinePostprocessor.LastReport, Does.Contain("all baked meshes: "));
+            Assert.That(OutlinePostprocessor.LastWarnings, Is.Empty);
 
             Reimport(path, ImporterUserData.Remove(AssetImporter.GetAtPath(path).userData,
                 OutlinePostprocessor.UserDataKey));
@@ -99,6 +100,7 @@ namespace AngryKoala.Models.Tests
             Reimport(path, ImporterUserData.Set(string.Empty, OutlinePostprocessor.UserDataKey, "width=-1"));
 
             Assert.That(OutlinePostprocessor.LastReport, Does.Contain("bad settings: width must be"));
+            Assert.That(OutlinePostprocessor.LastWarnings, Has.Some.Contains("bad settings: width must be"));
             AssertNoOutlineData(path, 1);
         }
 
