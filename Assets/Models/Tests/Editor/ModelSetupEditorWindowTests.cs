@@ -215,6 +215,22 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void ClipModel_ChosenAfterARunThatCouldNotStoreItsText_KeepsTheTypedText()
+        {
+            IReadOnlyList<string> paths = _testAssets.CopyAll("FigureClips.fbx", "Figure.fbx");
+            SetUserData(paths[1], ImporterUserData.Set(string.Empty, ClipSetup.OptionsUserDataKey, "idle=loop"));
+            _window.ClipModel = Load(paths[0]);
+            _window.ClipOptionsText = "walk[1]=loop";
+
+            ModelSetupReport report = _window.RunClipSetup();
+            _window.ClipModel = Load(paths[1]);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(report.Warnings, Has.Some.Contain("not stored with the clips file"));
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("walk[1]=loop"));
+        }
+
+        [Test]
         public void MissingPathNotice_FilesDeletedAndBroughtBack_FollowsThem()
         {
             string path = _testAssets.Copy("Crate.fbx");

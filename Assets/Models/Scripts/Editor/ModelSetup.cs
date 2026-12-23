@@ -175,7 +175,9 @@ namespace AngryKoala.Models
                 report.Fail($"'{modelPath}' has no valid human avatar, so it cannot be used as a character; the " +
                             "model's import settings were changed and stay changed, no material or prefab was " +
                             "written. A prefab that already holds this model now shows it with the changed import " +
-                            "settings: setting the model up again with options that work puts that right");
+                            "settings: setting the model up again with options that work puts that right, with " +
+                            "its size given, because a setup without a size keeps the scale it finds (the model " +
+                            $"was {KeyValueText.FormatNumber(measuredBefore.Bounds.size.y)} m high before this run)");
                 return;
             }
 

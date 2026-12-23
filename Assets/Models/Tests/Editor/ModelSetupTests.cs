@@ -224,7 +224,8 @@ namespace AngryKoala.Models.Tests
             ModelSetupReport report = SetUp(path, "kind=character;look=lit");
 
             Assert.That(report.Failure, Does.Contain("no valid human avatar")
-                .And.Contain("no material or prefab was written").And.Contain("setting the model up again"));
+                .And.Contain("no material or prefab was written").And.Contain("setting the model up again")
+                .And.Contain("m high before this run"));
             Assert.That(report.ToText().Split('\n').Last(), Does.StartWith("RESULT: FAILED "));
             Assert.That(report.Lines, Has.Some.StartsWith("avatar: "));
             Assert.That(LoadMaterial($"{_testAssets.Folder}/Crate.mat"), Is.Null);

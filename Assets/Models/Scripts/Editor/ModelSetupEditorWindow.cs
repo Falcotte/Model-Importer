@@ -266,8 +266,8 @@ namespace AngryKoala.Models
             ModelSetupReport report = ModelSetup.SetUpClips(AssetDatabase.GetAssetPath(_clipModel), avatarModelPath,
                 options, GetClipPrefabPath());
 
-            // The text is stored with that clips file now, so another file's text may take its place.
-            if (report.Succeeded)
+            // Only text that is stored with that clips file now may give way to another file's text.
+            if (report.Succeeded && IsStoredWithClipModel(options))
             {
                 _filledClipOptionsText = _clipOptionsText;
             }
@@ -415,6 +415,13 @@ namespace AngryKoala.Models
 
             string defaultPath = WrapperPrefab.GetDefaultPath(AssetDatabase.GetAssetPath(_model));
             return File.Exists(defaultPath) ? defaultPath : null;
+        }
+
+        private bool IsStoredWithClipModel(ClipOptions options)
+        {
+            return AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(_clipModel)) is ModelImporter importer
+                   && ImporterUserData.TryGet(importer.userData, ClipSetup.OptionsUserDataKey, out string storedText)
+                   && storedText == options.ToText();
         }
 
         private ModelSetupReport Show(ModelSetupReport report)

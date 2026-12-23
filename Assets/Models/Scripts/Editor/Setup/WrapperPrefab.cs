@@ -452,9 +452,15 @@ namespace AngryKoala.Models
             return null;
         }
 
-        // By the override without a target: Unity does not report the asset as missing on a loaded prefab asset.
+        // By the source that is gone and the name override without a target: Unity does not report the asset as
+        // missing on a loaded prefab asset.
         private static bool IsMissingModel(GameObject model)
         {
+            if (PrefabUtility.GetCorrespondingObjectFromSource(model) != null)
+            {
+                return false;
+            }
+
             PropertyModification[] modifications = PrefabUtility.GetPropertyModifications(model);
             return modifications != null && Array.Exists(modifications,
                 modification => modification.target == null
