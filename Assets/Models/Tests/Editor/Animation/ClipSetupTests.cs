@@ -323,6 +323,22 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void Run_FolderAtTheControllerPath_FailsBeforeChangingAnything()
+        {
+            AssetDatabase.CreateFolder(_testAssets.Folder, "FigureClips.controller");
+            string before = DescribeImporter(_clipsPath);
+            string userData = GetImporter(_clipsPath).userData;
+            var options = new ClipOptions();
+            options.Set("walk", ClipFlags.Loop);
+
+            Run(null, options, null);
+
+            Assert.That(_report.Failure, Does.Contain("not replaced"));
+            Assert.That(DescribeImporter(_clipsPath), Is.EqualTo(before));
+            Assert.That(GetImporter(_clipsPath).userData, Is.EqualTo(userData));
+        }
+
+        [Test]
         public void Run_StateWithAnotherClipOfTheFile_GetsItsOwnBack()
         {
             Run(null, null, null);
@@ -350,7 +366,8 @@ namespace AngryKoala.Models.Tests
             clips.ForEach(Object.DestroyImmediate);
 
             Assert.That(hasHumanMotion, Is.False);
-            Assert.That(_report.Failure, Does.Contain("none of the clips is human motion"));
+            Assert.That(_report.Failure, Does.Contain("none of the clips is human motion")
+                .And.Contain("were changed and stay changed"));
         }
 
         [Test]

@@ -124,15 +124,19 @@ namespace AngryKoala.Models
         /// Returns false after <see cref="ModelSetupReport.Fail"/> when no clip is human motion. A copied avatar
         /// that does not fit the file can end in such clips.
         /// </summary>
-        internal static bool CheckHumanMotion(string clipModelPath, List<AnimationClip> clips,
+        internal static bool CheckHumanMotion(string clipModelPath, IReadOnlyList<AnimationClip> clips,
             ModelSetupReport report)
         {
-            if (clips.Exists(clip => clip.isHumanMotion))
+            foreach (AnimationClip clip in clips)
             {
-                return true;
+                if (clip.isHumanMotion)
+                {
+                    return true;
+                }
             }
 
-            report.Fail($"none of the clips is human motion, so no controller was made: check that " +
+            report.Fail("none of the clips is human motion, so no controller was made; the clips file's import " +
+                        "settings and the stored clip options were changed and stay changed: check that " +
                         $"'{clipModelPath}' has the skeleton of the avatar");
             return false;
         }

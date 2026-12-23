@@ -48,7 +48,7 @@ namespace AngryKoala.Models
                 throw new ArgumentNullException(nameof(report));
             }
 
-            if (!File.Exists(controllerPath)
+            if (!IsTaken(controllerPath)
                 || AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath) != null)
             {
                 return true;
@@ -163,9 +163,14 @@ namespace AngryKoala.Models
                         "not replaced");
         }
 
+        private static bool IsTaken(string controllerPath)
+        {
+            return File.Exists(controllerPath) || Directory.Exists(controllerPath);
+        }
+
         private static AnimatorController LoadOrCreate(string controllerPath)
         {
-            if (File.Exists(controllerPath))
+            if (IsTaken(controllerPath))
             {
                 return AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath);
             }
