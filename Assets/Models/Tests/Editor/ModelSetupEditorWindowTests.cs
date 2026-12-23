@@ -1,0 +1,227 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace AngryKoala.Models.Tests
+{
+    public sealed class ModelSetupEditorWindowTests
+    {
+        private TestAssets _testAssets;
+        private ModelSetupEditorWindow _window;
+        private bool _wasSceneDirty;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _testAssets = new TestAssets();
+            _window = ScriptableObject.CreateInstance<ModelSetupEditorWindow>();
+            _wasSceneDirty = SceneManager.GetActiveScene().isDirty;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            Object.DestroyImmediate(_window);
+            _testAssets.Dispose();
+            TestAssets.AssertNoneLeft();
+            Assert.That(SceneManager.GetActiveScene().isDirty, Is.EqualTo(_wasSceneDirty));
+        }
+
+        [Test]
+        public void BuildOptions_NewWindow_IsALitPropAtTheFilesSize()
+        {
+            Assert.That(_window.BuildOptions().ToText(), Is.EqualTo("kind=prop;look=lit"));
+        }
+
+        [Test]
+        public void BuildOptions_KindLookAndSize_FollowTheFields()
+        {
+            _window.Kind = ModelKind.Character;
+            _window.Look = ModelLook.Cel;
+            _window.SetsSize = true;
+            _window.Size = 1.8f;
+            _window.SizeAxis = SizeAxis.Largest;
+
+            Assert.That(_window.BuildOptions().ToText(),
+                Is.EqualTo("kind=character;look=cel;size=1.8;sizeAxis=largest"));
+
+            _window.SetsSize = false;
+
+            Assert.That(_window.BuildOptions().ToText(), Is.EqualTo("kind=character;look=cel"));
+        }
+
+        [TestCase(ModelPivot.Keep, "kind=prop;look=lit")]
+        [TestCase(ModelPivot.Bottom, "kind=prop;look=lit;pivot=bottom")]
+        [TestCase(ModelPivot.Centre, "kind=prop;look=lit;pivot=centre")]
+        [TestCase(ModelPivot.Top, "kind=prop;look=lit;pivot=top")]
+        [TestCase(ModelPivot.Custom, "kind=prop;look=lit;pivot=1,2,3")]
+        public void BuildOptions_Pivot_TakesThePointOnlyWhenCustom(ModelPivot pivot, string expected)
+        {
+            _window.Pivot = pivot;
+            _window.PivotPoint = new Vector3(1f, 2f, 3f);
+
+            Assert.That(_window.BuildOptions().ToText(), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void BuildOptions_OutlineWidth_CountsOnlyForCel()
+        {
+            _window.OutlineWidth = 0.02f;
+
+            Assert.That(_window.BuildOptions().OutlineWidth, Is.EqualTo(ModelSetupOptions.DefaultOutlineWidth));
+            Assert.That(_window.BuildOptions().TryValidate(out string error), Is.True, error);
+
+            _window.Look = ModelLook.Cel;
+
+            Assert.That(_window.BuildOptions().OutlineWidth, Is.EqualTo(0.02f));
+        }
+
+        [Test]
+        public void BuildOptions_BaseColourAndPrefab_AreTheirAssetPaths()
+        {
+            _testAssets.Copy("Crate.fbx");
+            string texturePath = $"{_testAssets.Folder}/Crate.fbm/crate_basecolor.png";
+            string prefabPath = $"{_testAssets.Folder}/Stand.prefab";
+            ModelSetup.CreatePlaceholder(prefabPath, Vector3.one);
+            _window.BaseColor = AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
+            _window.Prefab = Load(prefabPath);
+
+            ModelSetupOptions options = _window.BuildOptions();
+
+            Assert.That(options.BaseColorPath, Is.EqualTo(texturePath));
+            Assert.That(options.PrefabPath, Is.EqualTo(prefabPath));
+        }
+
+        [Test]
+        public void Model_WithASetupPart_FillsTheFieldsFromIt()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+            string texturePath = $"{_testAssets.Folder}/Crate.fbm/crate_basecolor.png";
+            string optionsText = "kind=prop;look=cel;size=2;sizeAxis=width;pivot=1,2,3;outlineWidth=0.02;" +
+                                 $"baseColor={texturePath}";
+            SetUserData(path, ImporterUserData.Set(string.Empty, ModelSetup.OptionsUserDataKey, optionsText));
+
+            _window.Model = Load(path);
+
+            Assert.That(_window.BuildOptions().ToText(), Is.EqualTo(optionsText));
+        }
+
+        [Test]
+        public void Model_Changed_DropsThePrefabAndBaseColourOfTheOtherOne()
+        {
+            string cratePath = _testAssets.Copy("Crate.fbx");
+            string figurePath = _testAssets.Copy("Figure.fbx");
+            _window.Model = Load(cratePath);
+            _window.Kind = ModelKind.Character;
+            _window.Prefab = Load(cratePath);
+            _window.BaseColor =
+                AssetDatabase.LoadAssetAtPath<Texture2D>($"{_testAssets.Folder}/Crate.fbm/crate_basecolor.png");
+
+            _window.Model = Load(figurePath);
+
+            Assert.That(_window.Prefab, Is.Null);
+            Assert.That(_window.BaseColor, Is.Null);
+            Assert.That(_window.Kind, Is.EqualTo(ModelKind.Character));
+        }
+
+        [Test]
+        public void RunModelSetup_Prop_SetsItUp()
+        {
+            _window.Model = Load(_testAssets.Copy("Crate.fbx"));
+
+            ModelSetupReport report = _window.RunModelSetup();
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(GetLastLine(), Does.StartWith("RESULT: DONE "));
+            Assert.That(Load($"{_testAssets.Folder}/Crate.prefab"), Is.Not.Null);
+        }
+
+        [Test]
+        public void RunClipSetup_AfterTheModel_GivesItsPrefabTheController()
+        {
+            IReadOnlyList<string> paths = _testAssets.CopyAll("Figure.fbx", "FigureClips.fbx");
+            _window.Model = Load(paths[0]);
+            _window.Kind = ModelKind.Character;
+            _window.RunModelSetup();
+            _window.ClipModel = Load(paths[1]);
+            _window.ClipOptionsText = "idle=loop|walk=loop";
+
+            ModelSetupReport report = _window.RunClipSetup();
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(GetLastLine(), Does.StartWith("RESULT: DONE "));
+            var animator = Load($"{_testAssets.Folder}/Figure.prefab").GetComponentInChildren<Animator>();
+            Assert.That(animator.runtimeAnimatorController, Is.Not.Null);
+        }
+
+        [Test]
+        public void RunClipSetup_BadClipOptions_GivesAFailedReport()
+        {
+            _window.ClipModel = Load(_testAssets.Copy("FigureClips.fbx"));
+            _window.ClipOptionsText = "walk=fast";
+
+            _window.RunClipSetup();
+
+            Assert.That(GetLastLine(), Does.StartWith("RESULT: FAILED clip options: "));
+        }
+
+        [Test]
+        public void RunPlaceholder_Path_CreatesIt()
+        {
+            _window.PlaceholderPath = $"{_testAssets.Folder}/Stand.prefab";
+            _window.PlaceholderSize = new Vector3(1f, 2f, 3f);
+
+            ModelSetupReport report = _window.RunPlaceholder();
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(GetLastLine(), Does.StartWith("RESULT: DONE "));
+            Assert.That(Load(_window.PlaceholderPath), Is.Not.Null);
+        }
+
+        [Test]
+        public void Run_WithoutInputs_GivesFailedReports()
+        {
+            _window.PlaceholderPath = " ";
+
+            Assert.That(_window.RunModelSetup().Failure, Does.Contain("Choose a model"));
+            Assert.That(_window.RunClipSetup().Failure, Does.Contain("Choose a clips model"));
+            Assert.That(_window.RunPlaceholder().Failure, Does.Contain("path"));
+            Assert.That(GetLastLine(), Does.StartWith("RESULT: FAILED "));
+        }
+
+        [Test]
+        public void RunModelSetup_SizeOfZero_FailsAndKeepsTheModel()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+            _window.Model = Load(path);
+            _window.SetsSize = true;
+            _window.Size = 0f;
+
+            ModelSetupReport report = _window.RunModelSetup();
+
+            Assert.That(report.Failure, Does.Contain("above 0"));
+            Assert.That(Load($"{_testAssets.Folder}/Crate.prefab"), Is.Null);
+        }
+
+        private string GetLastLine()
+        {
+            return _window.ReportText.Split('\n').Last();
+        }
+
+        private static void SetUserData(string path, string userData)
+        {
+            AssetImporter importer = AssetImporter.GetAtPath(path);
+            importer.userData = userData;
+            EditorUtility.SetDirty(importer);
+            importer.SaveAndReimport();
+        }
+
+        private static GameObject Load(string path)
+        {
+            return AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        }
+    }
+}
