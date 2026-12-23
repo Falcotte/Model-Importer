@@ -63,9 +63,9 @@ The package lives entirely under `Assets/Models/`. Its namespace is `AngryKoala.
 
 ### A model setup
 
-`ModelSetup.SetUp` checks everything it can first (the model path, the options, the shader, the base colour, the material path, the prefab), then measures the model, applies `ModelImportSettings`, writes the user data, reimports, builds the material with `ModelMaterialBuilder`, and puts the model into the prefab with `WrapperPrefab.SetModel`. The report lines are added as each step finishes. A character without a valid human avatar fails at the end, with the material and prefab left as written.
+`ModelSetup.SetUp` checks everything it can first (the model path, the options, the shader, the base colour, the material path, the prefab), then measures the model, applies `ModelImportSettings`, writes the user data, reimports, builds the material with `ModelMaterialBuilder`, and puts the model into the prefab with `WrapperPrefab.SetModel`. The report lines are added as each step finishes. For a character the avatar is checked right after the reimport: without a valid human avatar the setup fails there, with the import settings changed and no material or prefab written.
 
-The importer's user data holds up to two parts: `Setup` is the options text of the last setup, which the window reads back, and `Outline` is the bake settings, present only for the cel look with a width above 0. Other text in the user data is kept.
+A model importer's user data holds up to two parts: `Setup` is the options text of the last setup, which the window reads back, and `Outline` is the bake settings, present only for the cel look with a width above 0. A clips file's importer holds `Clips`, the clip options text of the last run, and the packed metallic and smoothness picture's importer holds `Packed`. Other text in the user data is kept.
 
 ### The outline bake
 
@@ -75,14 +75,15 @@ The importer's user data holds up to two parts: `Setup` is the options text of t
 
 ### Clips
 
-`ClipSetup.Run` sets a clips file to Humanoid with the avatar copied from the character's model and the same scale factor, applies the flags of each clip, and has `ClipControllerBuilder` make or update `<clips file name>.controller`. `WrapperPrefab.SetController` puts it on the `Animator` of the prefab's `Model`.
+`ClipSetup.Run` sets a clips file to Humanoid with the avatar copied from the character's model and the same scale factor, applies the flags of each clip, and has `ClipControllerBuilder` make or update `<clips file name>.controller`. `WrapperPrefab.SetController` puts it on the `Animator` of the prefab's `Model`. The prefab and the controller path are checked before the importer is touched. A state keeps a motion that is not a clip of this file, and a run in which no clip is human motion fails before the controller is built.
 
 ## Conventions and gotchas
 
 - `OutlinePostprocessor.GetVersion()` must be raised whenever the baked output changes. Unity otherwise reports an inconsistent import result for models it has cached.
 - A model's size is set through the importer's `globalScale`, never through a transform. The wrapper prefab's root and `Model` keep a scale of 1.
 - Tripo's FBX files are Z-up, so the mesh node comes in rotated by (270, 0, 0). Measure through `ModelMeasurement`, which works on what is shown, not on the mesh's own bounds. The fixtures have the same form.
-- `WrapperPrefab.SetModel` replaces the child `Model` and nothing else. It carries the old `Model`'s animator controller over to the new one.
+- `WrapperPrefab.SetModel` keeps the child `Model` when it is an instance of the same model file, and only sets its transform, material and root motion again, so that what was added under it and what refers into it survives. It replaces a placeholder, an instance of another model file and a model whose file is gone, and carries the animator controller over. Any other `Model` child is refused in `CheckModelTarget`, before anything changes. The prefab's root is never touched.
+- The pivot is applied from the model asset's own transform and a fresh measurement every time, never on top of what the prefab holds. Otherwise it drifts when a setup is repeated.
 - The material is changed in place, and only the values the builder owns. Do not recreate it: scenes and people hold on to it.
 - Check before changing. A failure that could have been found before the importer was touched belongs in the checks at the top of `SetUp` or `ClipSetup.Run`.
 - `ModelCommands` must not throw, whatever it is given. `ModelCommandsTests` pins its signatures down through reflection, because agents call it by name with strings.

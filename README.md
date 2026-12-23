@@ -7,7 +7,7 @@ Everything is Editor code. The one thing that reaches a build is the toon outlin
 **Use it for**
 
 - Models from a generator that arrive as one FBX plus a folder of textures.
-- Setting the same model up again after it was regenerated. The prefab, its GUID and whatever was added to its root stay.
+- Setting the same model up again after it was regenerated. The prefab, its GUID, whatever was added to its root and whatever was added under the model stay.
 - Placeholders: a box of the right size under the prefab that the model later replaces.
 
 **Do not use it for**
@@ -37,12 +37,25 @@ Minimum Unity version: 6000.3 (from `package.json`). Developed on Unity 6000.6.4
 3. Sets the import settings: no imported materials, cameras, lights or visibility. A prop gets no rig and no animation. A character gets a Humanoid avatar made from the model.
 4. With a `size`, sets the importer's scale factor so that the model measures that many metres. The prefab keeps a scale of 1.
 5. For the `cel` look with an outline, writes the outline bake settings into the importer's user data. The bake then runs on every import of that model.
-6. Imports the model again.
+6. Imports the model again. For a character it then checks the avatar. Without a valid human avatar the setup fails here: the import settings stay changed, and no material or prefab is written.
 7. Finds the textures by the end of their names and builds `Chest.mat` beside the model, or changes it in place when it is there.
-8. Builds the wrapper prefab `Chest.prefab` beside the model: an empty root with the model as its child `Model`. When the prefab is there already, only `Model` is replaced, and its animator controller is kept.
+8. Builds the wrapper prefab `Chest.prefab` beside the model: an empty root with the model as its child `Model`. A prefab that is there already is kept, see below.
 9. Returns a report.
 
 `ModelSetup.SetUpClips` does the same for a file that holds the character with its animation clips: Humanoid, the avatar copied from the character's model, the root motion settings of each clip, a controller with one state per clip, and that controller on the prefab's `Animator`.
+
+### A prefab that is there already
+
+What a setup does with the prefab depends on its child `Model`:
+
+| `Model` is | The setup |
+|---|---|
+| this model | Keeps it. Its position, rotation and scale are set again from the model and the pivot, and its renderers get the material. Objects and components added under it, references into it and its animator controller stay. |
+| a placeholder box | Puts the model in its place. |
+| another model file, or a model whose file is gone | Puts the model in its place and carries the animator controller over. What had been added under the old model goes with it, and the report warns about it. |
+| anything else, such as a placeholder that got a collider | Fails and changes nothing. |
+
+A prefab without a child `Model` is taken only when it is empty. The prefab's root, and what was added to it, is never touched.
 
 ## Public interface
 
@@ -187,7 +200,9 @@ Width is X, height is Y and depth is Z, as Unity shows the model.
 
 Turning and height always stay in the pose.
 
-The controller is `<clips file name>.controller` beside the clips file: one state per clip, named after it, and no transitions. The default state is `idle` when there is such a clip, otherwise the first clip. A controller that is there is kept. Missing states are added, a state named like a clip gets that clip, and a state that holds something else, such as a blend tree, is left alone.
+The controller is `<clips file name>.controller` beside the clips file: one state per clip, named after it, and no transitions. The default state is `idle` when there is such a clip, otherwise the first clip. A controller that is there is kept. Missing states are added, and a state named like a clip gets that clip when it is empty or holds a clip of this same file. A state that holds something else is left alone and named in the report: a blend tree, or a clip from another file such as an edited copy.
+
+The text of the last run is kept in the clips file's import settings, and the window offers it again. A run replaces the flags of every clip: one that is not listed gets none.
 
 ## Calling it from an agent
 
@@ -228,7 +243,7 @@ A whole character, from files outside the project:
 
 ## The window
 
-**Angry Koala > Models > Model Setup** has the same three jobs as sections: Model, Clips and Placeholder. Choosing a model that was set up before fills the fields from the options of that run. The Clips section uses the model and the prefab of the Model section. The last report is shown at the bottom.
+**Angry Koala > Models > Model Setup** has the same three jobs as sections: Model, Clips and Placeholder. Choosing a model that was set up before fills the fields from the options of that run, and choosing a clips file fills its clip options the same way. When a stored prefab or base colour path no longer leads to a file, the window says so, and what the setup will use in its place. The Clips section uses the model and the prefab of the Model section. The last report is shown at the bottom.
 
 ## Looks
 
@@ -250,6 +265,10 @@ Textures are found by the end of their file name, in `<model name>.fbm` beside t
 | `_metallicsmoothness` | Used as it is, in place of packing. |
 
 Other pictures are left alone.
+
+- Keep each model in a folder of its own. In a folder that several models share, the pictures of another model are found by the same endings.
+- The packed picture is written again by every lit setup while the two pictures it is made from are there. Retouch those, not the packed one.
+- A map that was set on the material by hand is taken off again when no picture is found for it by name.
 
 ### Outline
 
@@ -273,14 +292,14 @@ What it needs and what it does not do:
 - Models over 200,000 triangles are not baked, with a warning.
 - Parts that touch and share positions while facing opposite ways get an averaged direction there.
 - No motion vectors for the hull, and the hull is not in the depth prepass.
+- The shader has no variant for URP's Screen Space Shadows renderer feature. With that feature on, cel models should get no shadow from the main light. Not tried.
 - Not tried in XR, with the deferred renderer, or in a player build.
 
 ## Rules
 
 - Refer to the wrapper prefab, never to the model file. The model comes in with a rotation and gets replaced when it is regenerated.
-- Put components and children on the prefab's root. The child `Model` is replaced by every setup.
-- After a model was regenerated, run the setup again with the same options. The window and the importer's user data remember them.
-- After changing a character's size, set its clips up again. The clips file takes its scale from the character's model. The setup warns about it.
+- Put components and children on the prefab's root where you can. What is added under `Model`, such as a socket under a hand bone, stays while the model keeps its file. It goes when the model is set up from a file with another name. Not tried: an object under a bone that the regenerated model no longer has.
+- After a model was regenerated, put the new file where the old one was, under the same name and with its `.meta` kept, and run the setup again with the same options. The window and the importer's user data remember them.- After changing a character's size, set its clips up again. The clips file takes its scale from the character's model. The setup warns about it.
 - A model under `Packages/` is read-only and cannot be set up. Copy it under `Assets` first.
 - A prefab variant cannot be the wrapper.
 - A second setup with the same options changes nothing.
