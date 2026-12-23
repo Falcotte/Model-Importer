@@ -1,0 +1,94 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Development Workflow
+
+This is a Unity project. Building, running, and testing all happen inside the Unity Editor (6000.6.4f1, from `ProjectSettings/ProjectVersion.txt`). Open the project in Unity, or drive the open editor with `unity command` (see the global editor automation rules). Open the solution in your IDE for code editing with IntelliSense.
+
+Work happens on the `development` branch. `main` is the release branch.
+
+To open the setup window: **Angry Koala > Models > Model Setup**.
+
+Tests live in `Assets/Models/Tests/Editor` (Edit Mode). Run them from the Test Runner, or with `unity command test run --mode editor --filter AngryKoala.Models.Tests`. They import models, so the whole set takes about a minute.
+
+## Repository Layout
+
+- `Assets/Models/` is the package. It holds `package.json` (`com.angrykoala.models`, version 1.0.0), the Editor code in `Scripts/Editor/`, the shader in `Shaders/`, and the tests in `Tests/Editor/`. Consumers install it from git with `?path=/Assets/Models#<tag>`.
+- `Assets/Models/Tests/Editor/Fixtures~/` holds the test models. Unity does not import a folder whose name ends in `~`; the tests copy what they need into `Assets/__ModelsTests_<n>` and delete it again.
+- `Assets/Demo/` is the demo scene and three models set up by the package. It is outside the package and is not distributed with it.
+- `Assets/Settings/` holds the project's URP assets. MSAA is 4x there, for the outline.
+- `README.md` at the root is the user guide. `Assets/Models/CHANGELOG.md` is the changelog.
+
+## Distribution
+
+The module is a UPM package whose root is `Assets/Models`. It depends on the Universal RP package and on Unity's animation and image conversion modules, and on no other AngryKoala module. The minimum Unity version is 6000.3 (`package.json`); it has only been run on 6000.6.4f1.
+
+Nothing made by Tripo or another generator belongs in this repository, and nothing from Mixamo. Test and demo models are made with Blender by `Fixtures~/make_fixtures.py`.
+
+## Architecture
+
+The package lives entirely under `Assets/Models/`. Its namespace is `AngryKoala.Models`.
+
+### Assemblies
+
+- `AngryKoala.Models.Editor`: `Scripts/Editor/`, Editor only. There is no runtime assembly: the shader is the only part that reaches a build.
+- `AngryKoala.Models.Tests.Editor`: `Tests/Editor/`, Edit Mode tests, namespace `AngryKoala.Models.Tests`.
+
+`AssemblyInfo.cs` makes the internals visible to the tests.
+
+### Public API
+
+**`ModelSetup`**: `SetUp`, `SetUpClips`, `CreatePlaceholder`, `CopyIntoProject`. Each returns a `ModelSetupReport` and fails in it; only a required argument that is null throws.
+
+**`ModelCommands`**: the same four with text in and text out, for an agent through `unity command script eval`. They never throw.
+
+**`ModelSetupOptions`**, **`ClipOptions`**: the options, each with `TryParse` and `ToText`. **`ModelKind`**, **`ModelLook`**, **`SizeAxis`**, **`ModelPivot`**, **`ClipFlags`**: their enums.
+
+**`ModelSetupReport`**, **`ClipReport`**: the result. `ToText()` ends in exactly one `RESULT: DONE ...` or `RESULT: FAILED ...` line.
+
+**`WrapperPrefab`**: `GetDefaultPath` and `ModelChildName` are public, the rest is internal.
+
+**`OutlineBakeSettings`**: the text the outline bake reads from the importer's user data.
+
+**`ModelSetupEditorWindow`**: the window.
+
+### Structure
+
+- `Scripts/Editor/` root: the entry points `ModelSetup`, `ModelCommands`, `ModelSetupEditorWindow`.
+- `Setup/`: options, report, `KeyValueText` (the `key=value;key=value` text and invariant numbers), `ImporterUserData` (the `[AngryKoala.Models.<Key>:<text>]` parts in an importer's user data), `ModelMeasurement`, `ModelImportSettings`, `WrapperPrefab`, `ModelFiles`.
+- `Materials/`: `TextureSet` (finds textures by suffix), `MetallicSmoothnessPacker`, `ModelShaders`, `ModelMaterialBuilder`.
+- `Outline/`: `OutlineBakeSettings`, `OutlineBakeTarget`, `OutlineBaker`, `OutlinePostprocessor`.
+- `Animation/`: `ClipFlags`, `ClipOptions`, `AvatarSetup`, `ClipSetup`, `ClipControllerBuilder`.
+
+### A model setup
+
+`ModelSetup.SetUp` checks everything it can first (the model path, the options, the shader, the base colour, the material path, the prefab), then measures the model, applies `ModelImportSettings`, writes the user data, reimports, builds the material with `ModelMaterialBuilder`, and puts the model into the prefab with `WrapperPrefab.SetModel`. The report lines are added as each step finishes. A character without a valid human avatar fails at the end, with the material and prefab left as written.
+
+The importer's user data holds up to two parts: `Setup` is the options text of the last setup, which the window reads back, and `Outline` is the bake settings, present only for the cel look with a width above 0. Other text in the user data is kept.
+
+### The outline bake
+
+`OutlinePostprocessor.OnPostprocessModel` runs for every model whose user data has an `Outline` part. It collects one `OutlineBakeTarget` per distinct mesh, with the mesh's world matrix during import, and `OutlineBaker.Bake` works on all of them in that one shared space. It welds positions across meshes with a small tolerance, averages a direction per position, ray casts inward and outward for a width scale, and writes direction and scale into UV channel 3, with the direction stored against the vertex's own normal and tangent. The shader's outline pass decodes it.
+
+`OutlinePostprocessor.LastReport` and `LastWarnings` hold what the last bake said. `ModelSetup` clears them before the reimport and copies them into the report after it.
+
+### Clips
+
+`ClipSetup.Run` sets a clips file to Humanoid with the avatar copied from the character's model and the same scale factor, applies the flags of each clip, and has `ClipControllerBuilder` make or update `<clips file name>.controller`. `WrapperPrefab.SetController` puts it on the `Animator` of the prefab's `Model`.
+
+## Conventions and gotchas
+
+- `OutlinePostprocessor.GetVersion()` must be raised whenever the baked output changes. Unity otherwise reports an inconsistent import result for models it has cached.
+- A model's size is set through the importer's `globalScale`, never through a transform. The wrapper prefab's root and `Model` keep a scale of 1.
+- Tripo's FBX files are Z-up, so the mesh node comes in rotated by (270, 0, 0). Measure through `ModelMeasurement`, which works on what is shown, not on the mesh's own bounds. The fixtures have the same form.
+- `WrapperPrefab.SetModel` replaces the child `Model` and nothing else. It carries the old `Model`'s animator controller over to the new one.
+- The material is changed in place, and only the values the builder owns. Do not recreate it: scenes and people hold on to it.
+- Check before changing. A failure that could have been found before the importer was touched belongs in the checks at the top of `SetUp` or `ClipSetup.Run`.
+- `ModelCommands` must not throw, whatever it is given. `ModelCommandsTests` pins its signatures down through reflection, because agents call it by name with strings.
+- After `SaveAndReimport`, get the importer and the assets again. The old references are stale.
+- Numbers in text are written and read with the invariant culture, through `KeyValueText`.
+- Tests that provoke a Unity error on purpose (a box imported as Humanoid) expect it with `LogAssert.Expect`. Those errors still show in the console after a run.
+- `TestAssets.AssertNoneLeft` in a teardown fails the test that left a temporary folder behind.
+- The demo's models are the fixtures, copied and set up through `ModelCommands`. To rebuild them, delete `Assets/Demo/Models` and run the same commands again; the scene refers to the prefabs by GUID, so keep the `.meta` files if the scene should keep its objects.
+- Documentation must match the code and the tests. If behaviour changes, update `README.md`, `CHANGELOG.md` and the tests together.
