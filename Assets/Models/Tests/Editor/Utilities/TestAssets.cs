@@ -15,6 +15,11 @@ namespace AngryKoala.Models.Tests
     {
         public string Folder { get; }
 
+        /// <summary>
+        /// The full path of the fixtures on disk, which Unity does not import.
+        /// </summary>
+        public static string FixturesFolder => Path.GetFullPath(FindFixturesFolder());
+
         private const string _assetsFolder = "Assets";
         private const string _folderPrefix = "__ModelsTests_";
         private const string _packagesPrefix = "Packages/";
