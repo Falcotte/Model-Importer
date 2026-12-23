@@ -161,7 +161,7 @@ namespace AngryKoala.Models
             return flag != ClipFlags.None;
         }
 
-        private static string GetFlagsText(ClipFlags flags)
+        internal static string GetFlagsText(ClipFlags flags)
         {
             var names = new List<string>();
             if ((flags & ClipFlags.Loop) != 0)
