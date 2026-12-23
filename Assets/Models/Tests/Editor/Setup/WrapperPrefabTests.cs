@@ -9,6 +9,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace AngryKoala.Models.Tests
@@ -318,7 +319,8 @@ namespace AngryKoala.Models.Tests
             WrapperPrefab.SetModel(prefabPath, cratePath, material, propOptions, report);
 
             Assert.That(report.Succeeded, Is.True, report.Failure);
-            Assert.That(report.Lines, Has.None.Contains("animator controller"));
+            Assert.That(report.Lines, Has.Some.Contains("'Figure' was dropped with it"));
+            Assert.That(report.Lines, Has.None.Contains("keeps the animator controller"));
             Assert.That(Load(prefabPath).GetComponentInChildren<Animator>(true), Is.Null);
         }
 
@@ -378,13 +380,19 @@ namespace AngryKoala.Models.Tests
                 Has.All.EqualTo(material));
         }
 
-        [TestCase(ModelPivot.Keep)]
-        [TestCase(ModelPivot.Bottom)]
-        [TestCase(ModelPivot.Custom)]
-        public void SetModel_Repeated_DoesNotMoveThePivot(ModelPivot pivot)
+        [TestCase("Crate.fbx", ModelKind.Prop, ModelPivot.Keep, 1.2f)]
+        [TestCase("Crate.fbx", ModelKind.Prop, ModelPivot.Bottom, 1.2f)]
+        [TestCase("Crate.fbx", ModelKind.Prop, ModelPivot.Centre, 1.2f)]
+        [TestCase("Crate.fbx", ModelKind.Prop, ModelPivot.Top, 1.2f)]
+        [TestCase("Crate.fbx", ModelKind.Prop, ModelPivot.Custom, 1.2f)]
+        [TestCase("Figure.fbx", ModelKind.Character, ModelPivot.Bottom, 1.8f)]
+        [TestCase("Figure.fbx", ModelKind.Character, ModelPivot.Centre, 1.8f)]
+        [TestCase("Figure.fbx", ModelKind.Character, ModelPivot.Top, 1.8f)]
+        public void SetModel_Repeated_DoesNotMoveThePivot(string fixtureName, ModelKind kind, ModelPivot pivot,
+            float newHeight)
         {
-            string modelPath = _testAssets.Copy("Crate.fbx");
-            ModelSetupOptions options = CreateOptions(ModelKind.Prop);
+            string modelPath = _testAssets.Copy(fixtureName);
+            ModelSetupOptions options = CreateOptions(kind);
             options.Pivot = pivot;
             options.PivotPoint = new Vector3(0.1f, 0.2f, 0.3f);
             SetUpImport(modelPath, options);
@@ -397,7 +405,6 @@ namespace AngryKoala.Models.Tests
             Vector3 position = first.localPosition;
             Quaternion rotation = first.localRotation;
             Vector3 scale = first.localScale;
-            Assert.That(Quaternion.Angle(rotation, Quaternion.identity), Is.GreaterThan(1f));
 
             SetModel(prefabPath, modelPath, material, options);
             SetModel(prefabPath, modelPath, material, options);
@@ -407,18 +414,120 @@ namespace AngryKoala.Models.Tests
             AssertVector(third.localScale, scale);
             Assert.That(Quaternion.Angle(third.localRotation, rotation), Is.Zero.Within(_tolerance));
 
-            // After a size change the kept child stands where a new one would.
-            options.Size = 1.2f;
+            options.Size = newHeight;
             SetUpImport(modelPath, options);
             SetModel(prefabPath, modelPath, material, options);
-            string freshPath = $"{_testAssets.Folder}/Fresh.prefab";
-            SetModel(freshPath, modelPath, material, options);
 
-            Transform resized = Load(prefabPath).transform.GetChild(0);
-            Transform fresh = Load(freshPath).transform.GetChild(0);
-            AssertVector(resized.localPosition, fresh.localPosition);
-            AssertVector(resized.localScale, fresh.localScale);
-            Assert.That(Quaternion.Angle(resized.localRotation, fresh.localRotation), Is.Zero.Within(_tolerance));
+            Bounds bounds = MeasureWithoutSocket(prefabPath);
+            Assert.That(bounds.size.y, Is.EqualTo(newHeight).Within(_tolerance));
+            Vector3 childPosition = Load(prefabPath).transform.GetChild(0).localPosition;
+            switch (pivot)
+            {
+                case ModelPivot.Bottom:
+                    AssertVector(new Vector3(bounds.center.x, bounds.min.y, bounds.center.z), Vector3.zero);
+                    break;
+                case ModelPivot.Centre:
+                    AssertVector(bounds.center, Vector3.zero);
+                    break;
+                case ModelPivot.Top:
+                    AssertVector(new Vector3(bounds.center.x, bounds.max.y, bounds.center.z), Vector3.zero);
+                    break;
+                case ModelPivot.Custom:
+                    AssertVector(childPosition, -options.PivotPoint);
+                    break;
+                default:
+                    AssertVector(childPosition, Vector3.zero);
+                    break;
+            }
+        }
+
+        [Test]
+        public void SetModel_PropWithAnAddedAnimator_KeepsItsRootMotion()
+        {
+            string modelPath = _testAssets.Copy("Crate.fbx");
+            ModelSetupOptions options = CreateOptions(ModelKind.Prop);
+            SetUpImport(modelPath, options);
+            string prefabPath = WrapperPrefab.GetDefaultPath(modelPath);
+            Material material = CreateMaterial();
+            SetModel(prefabPath, modelPath, material, options);
+            EditPrefab(prefabPath, root =>
+                root.transform.GetChild(0).gameObject.AddComponent<Animator>().applyRootMotion = true);
+
+            SetModel(prefabPath, modelPath, material, options);
+
+            Assert.That(Load(prefabPath).transform.GetChild(0).GetComponent<Animator>().applyRootMotion, Is.True);
+        }
+
+        [TestCase("FigureClips.fbx", ModelKind.Character, "keeps the animator controller 'Figure'")]
+        [TestCase("Crate.fbx", ModelKind.Prop, "'Figure' was dropped with it")]
+        public void SetModel_OldModelFileIsGone_PutsTheNewModelThere(string newFixtureName, ModelKind newKind,
+            string expectedLine)
+        {
+            string modelPath = _testAssets.Copy("Figure.fbx");
+            string newPath = _testAssets.Copy(newFixtureName);
+            ModelSetupOptions characterOptions = CreateOptions(ModelKind.Character);
+            SetUpImport(modelPath, characterOptions);
+            ModelSetupOptions newOptions = CreateOptions(newKind);
+            SetUpImport(newPath, newOptions);
+            string prefabPath = $"{_testAssets.Folder}/Wrapped.prefab";
+            Material material = CreateMaterial();
+            SetModel(prefabPath, modelPath, material, characterOptions);
+            var controller =
+                AnimatorController.CreateAnimatorControllerAtPath($"{_testAssets.Folder}/Figure.controller");
+            WrapperPrefab.SetController(prefabPath, controller, _report);
+            EditPrefab(prefabPath, root =>
+            {
+                Transform model = root.transform.GetChild(0);
+                AddSocket(FindBelow(model, "RightHand"), "Socket");
+                model.gameObject.AddComponent<BoxCollider>();
+                root.AddComponent<SphereCollider>();
+            });
+            DeleteModel(modelPath);
+            var report = new ModelSetupReport();
+
+            // Unity says itself what is wrong with a prefab it loads.
+            LogAssert.Expect(LogType.Error, new Regex("Problem detected while loading the contents"));
+            LogAssert.Expect(LogType.Error, new Regex("Missing Nested Prefab Asset"));
+
+            WrapperPrefab.SetModel(prefabPath, newPath, material, newOptions, report);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(report.Warnings, Has.Some.Contains("is gone"));
+            Assert.That(report.Lines, Has.Some.Contains(expectedLine));
+            GameObject root = Load(prefabPath);
+            Assert.That(root.GetComponent<SphereCollider>(), Is.Not.Null);
+            Assert.That(root.transform.childCount, Is.EqualTo(1));
+            Transform replaced = root.transform.GetChild(0);
+            Assert.That(replaced.name, Is.EqualTo(WrapperPrefab.ModelChildName));
+            Assert.That(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(replaced.gameObject),
+                Is.EqualTo(newPath));
+            if (newKind == ModelKind.Character)
+            {
+                Assert.That(replaced.GetComponent<Animator>().runtimeAnimatorController, Is.EqualTo(controller));
+            }
+        }
+
+        [Test]
+        public void CheckModelTarget_MissingPrefabThatWasNotTheModel_IsRefused()
+        {
+            string otherPath = $"{_testAssets.Folder}/Lamp.prefab";
+            WrapperPrefab.CreatePlaceholder(otherPath, Vector3.one, _report);
+            string prefabPath = $"{_testAssets.Folder}/Stand.prefab";
+            WrapperPrefab.CreatePlaceholder(prefabPath, Vector3.one, _report);
+            EditPrefab(prefabPath, root =>
+            {
+                Object.DestroyImmediate(root.transform.GetChild(0).gameObject);
+                var lamp = (GameObject)PrefabUtility.InstantiatePrefab(Load(otherPath), root.scene);
+                lamp.name = _extraChildName;
+                lamp.transform.SetParent(root.transform, false);
+            });
+            DeleteModel(otherPath);
+            var report = new ModelSetupReport();
+
+            bool canTake = WrapperPrefab.CheckModelTarget(prefabPath, report);
+
+            Assert.That(canTake, Is.False);
+            Assert.That(report.Failure, Does.Contain("not a wrapper"));
         }
 
         [Test]
@@ -447,6 +556,8 @@ namespace AngryKoala.Models.Tests
             Assert.That(report.Warnings, Has.Count.EqualTo(1));
             Assert.That(report.Warnings[0], Does.Contain("'Socket1'").And.Contain("'Socket5'").And
                 .Contain("and 2 more").And.Contain("went with it"));
+            Assert.That(report.Lines, Has.Some.Contains($"'{modelPath}' was replaced by that of '{otherPath}'")
+                .And.Contains("are empty now"));
             Transform replaced = Load(prefabPath).transform.GetChild(0);
             Assert.That(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(replaced.gameObject),
                 Is.EqualTo(otherPath));
@@ -477,7 +588,7 @@ namespace AngryKoala.Models.Tests
 
             WrapperPrefab.SetModel(prefabPath, modelPath, CreateMaterial(), CreateOptions(ModelKind.Prop), report);
 
-            Assert.That(report.Failure, Does.Contain("not a model or a placeholder"));
+            Assert.That(report.Failure, Does.Contain("neither a model nor an untouched placeholder"));
             Assert.That(File.ReadAllBytes(prefabPath), Is.EqualTo(before));
         }
 
@@ -587,6 +698,34 @@ namespace AngryKoala.Models.Tests
             socket.name = name;
             socket.transform.SetParent(parent, false);
             return socket.transform;
+        }
+
+        // Unity logs an error for every prefab that held what is deleted.
+        private static void DeleteModel(string path)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            try
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+            finally
+            {
+                LogAssert.ignoreFailingMessages = false;
+            }
+        }
+
+        private static Bounds MeasureWithoutSocket(string prefabPath)
+        {
+            GameObject root = PrefabUtility.LoadPrefabContents(prefabPath);
+            try
+            {
+                Object.DestroyImmediate(FindBelow(root.transform, "Socket").gameObject);
+                return ModelMeasurement.MeasureUnder(root.transform).Bounds;
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(root);
+            }
         }
 
         private static Transform FindBelow(Transform parent, string name)

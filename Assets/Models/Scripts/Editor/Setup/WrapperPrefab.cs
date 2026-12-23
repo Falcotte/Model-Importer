@@ -24,6 +24,7 @@ namespace AngryKoala.Models
         private const string _cubeMeshName = "Cube.fbx";
         private const string _builtinMaterialName = "Default-Diffuse.mat";
         private const string _controllerProperty = "m_Controller";
+        private const string _nameProperty = "m_Name";
         private const int _placeholderComponentCount = 3;
         private const int _namedAdditionCount = 5;
 
@@ -207,7 +208,7 @@ namespace AngryKoala.Models
                 return false;
             }
 
-            Transform model = prefabAsset.transform.Find(ModelChildName);
+            Transform model = FindModel(prefabAsset.transform);
             if (model == null
                 && (prefabAsset.transform.childCount > 0 || prefabAsset.GetComponents<Component>().Length > 1))
             {
@@ -216,10 +217,12 @@ namespace AngryKoala.Models
                 return false;
             }
 
-            if (model != null && !IsModelInstance(model.gameObject) && !IsPlaceholder(model.gameObject))
+            if (model != null && !IsModelInstance(model.gameObject) && !IsPlaceholder(model.gameObject)
+                && !IsMissingModel(model.gameObject))
             {
-                report.Fail($"'{prefabPath}' cannot take the model: its child '{ModelChildName}' is not a model or " +
-                            "a placeholder made by this package: rename that child or give another prefab path");
+                report.Fail($"'{prefabPath}' cannot take the model: its child '{ModelChildName}' is neither a model " +
+                            "nor an untouched placeholder of this package; remove what was added to that child, or " +
+                            "give another prefab path");
                 return false;
             }
 
@@ -277,7 +280,7 @@ namespace AngryKoala.Models
             GameObject root = PrefabUtility.LoadPrefabContents(prefabPath);
             try
             {
-                Transform model = root.transform.Find(ModelChildName);
+                Transform model = FindModel(root.transform);
                 if (model != null && IsInstanceOf(model.gameObject, modelAsset))
                 {
                     UpdateModel(model.gameObject, modelAsset, material, options, report);
@@ -321,7 +324,13 @@ namespace AngryKoala.Models
             RuntimeAnimatorController controller = null;
             if (oldModel != null)
             {
-                if (oldModel.TryGetComponent(out Animator oldAnimator))
+                if (IsMissingModel(oldModel.gameObject))
+                {
+                    controller = GetMissingModelController(oldModel.gameObject);
+                    report.Warn("the file of the old model in the prefab is gone, so what had been added to that " +
+                                "model could not be kept");
+                }
+                else if (oldModel.TryGetComponent(out Animator oldAnimator))
                 {
                     controller = oldAnimator.runtimeAnimatorController;
                 }
@@ -329,16 +338,28 @@ namespace AngryKoala.Models
                 if (IsModelInstance(oldModel.gameObject))
                 {
                     WarnAboutAdditions(oldModel.gameObject, report);
+                    report.Add($"prefab: the model of '{GetSourcePath(oldModel.gameObject)}' was replaced by that of " +
+                               $"'{AssetDatabase.GetAssetPath(modelAsset)}', so references from the prefab into the " +
+                               "old model are empty now");
                 }
 
                 Object.DestroyImmediate(oldModel.gameObject);
             }
 
             GameObject newModel = AddModel(root, modelAsset, material, options);
-            if (controller != null && newModel.TryGetComponent(out Animator animator))
+            if (controller == null)
+            {
+                return;
+            }
+
+            if (newModel.TryGetComponent(out Animator animator))
             {
                 animator.runtimeAnimatorController = controller;
                 ReportKeptController(controller, report);
+            }
+            else
+            {
+                ReportDroppedController(controller, report);
             }
         }
 
@@ -364,7 +385,8 @@ namespace AngryKoala.Models
 
             AssignMaterial(model, material);
 
-            if (model.TryGetComponent(out Animator animator))
+            // An Animator that a person added to a prop keeps its setting.
+            if (options.Kind == ModelKind.Character && model.TryGetComponent(out Animator animator))
             {
                 animator.applyRootMotion = false;
             }
@@ -410,6 +432,50 @@ namespace AngryKoala.Models
             }
         }
 
+        // Unity renames the child of a model file that is gone, so it is then found by its name override.
+        private static Transform FindModel(Transform root)
+        {
+            Transform model = root.Find(ModelChildName);
+            if (model != null)
+            {
+                return model;
+            }
+
+            foreach (Transform child in root)
+            {
+                if (IsMissingModel(child.gameObject))
+                {
+                    return child;
+                }
+            }
+
+            return null;
+        }
+
+        // By the override without a target: Unity does not report the asset as missing on a loaded prefab asset.
+        private static bool IsMissingModel(GameObject model)
+        {
+            PropertyModification[] modifications = PrefabUtility.GetPropertyModifications(model);
+            return modifications != null && Array.Exists(modifications,
+                modification => modification.target == null
+                                && modification.propertyPath == _nameProperty
+                                && modification.value == ModelChildName);
+        }
+
+        private static RuntimeAnimatorController GetMissingModelController(GameObject model)
+        {
+            PropertyModification orphan = FindOrphanedController(PrefabUtility.GetPropertyModifications(model));
+            return orphan?.objectReference as RuntimeAnimatorController;
+        }
+
+        private static PropertyModification FindOrphanedController(PropertyModification[] modifications)
+        {
+            return Array.Find(modifications,
+                modification => modification.target == null
+                                && modification.propertyPath == _controllerProperty
+                                && modification.objectReference is RuntimeAnimatorController);
+        }
+
         private static bool IsModelInstance(GameObject model)
         {
             return PrefabUtility.IsAnyPrefabInstanceRoot(model)
@@ -447,19 +513,21 @@ namespace AngryKoala.Models
         private static void DropOrphanedController(GameObject model, ModelSetupReport report)
         {
             PropertyModification[] modifications = PrefabUtility.GetPropertyModifications(model);
-            PropertyModification orphan = Array.Find(modifications,
-                modification => modification.target == null
-                                && modification.propertyPath == _controllerProperty
-                                && modification.objectReference is RuntimeAnimatorController);
+            PropertyModification orphan = FindOrphanedController(modifications);
             if (orphan == null)
             {
                 return;
             }
 
-            report.Add($"prefab: the model has no Animator any more, so the animator controller " +
-                       $"'{orphan.objectReference.name}' was dropped with it");
+            ReportDroppedController((RuntimeAnimatorController)orphan.objectReference, report);
             PrefabUtility.SetPropertyModifications(model,
                 Array.FindAll(modifications, modification => modification != orphan));
+        }
+
+        private static void ReportDroppedController(RuntimeAnimatorController controller, ModelSetupReport report)
+        {
+            report.Add("prefab: the model has no Animator any more, so the animator controller " +
+                       $"'{controller.name}' was dropped with it");
         }
 
         private static void WarnAboutAdditions(GameObject model, ModelSetupReport report)

@@ -173,8 +173,9 @@ namespace AngryKoala.Models
                 && !(report.HasAvatar && report.IsAvatarValid && report.IsAvatarHuman))
             {
                 report.Fail($"'{modelPath}' has no valid human avatar, so it cannot be used as a character; the " +
-                            "model's import settings were changed and stay changed, the material and the prefab " +
-                            "were not touched");
+                            "model's import settings were changed and stay changed, no material or prefab was " +
+                            "written. A prefab that already holds this model now shows it with the changed import " +
+                            "settings: setting the model up again with options that work puts that right");
                 return;
             }
 
