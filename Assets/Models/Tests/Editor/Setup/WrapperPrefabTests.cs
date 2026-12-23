@@ -1,6 +1,8 @@
+using System.IO;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Animations;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -268,6 +270,69 @@ namespace AngryKoala.Models.Tests
             Assert.That(_report.Failure, Does.Contain("no Animator"));
         }
 
+        [Test]
+        public void SetModel_CharacterWithAController_KeepsTheController()
+        {
+            string modelPath = _testAssets.Copy("Figure.fbx");
+            ModelSetupOptions options = CreateOptions(ModelKind.Character);
+            SetUpImport(modelPath, options);
+            string prefabPath = WrapperPrefab.GetDefaultPath(modelPath);
+            Material material = CreateMaterial();
+            SetModel(prefabPath, modelPath, material, options);
+            var controller =
+                AnimatorController.CreateAnimatorControllerAtPath($"{_testAssets.Folder}/Figure.controller");
+            WrapperPrefab.SetController(prefabPath, controller, _report);
+            var report = new ModelSetupReport();
+
+            WrapperPrefab.SetModel(prefabPath, modelPath, material, options, report);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(report.Lines, Has.Some.Contains("keeps the animator controller"));
+            var animator = Load(prefabPath).transform.GetChild(0).GetComponent<Animator>();
+            Assert.That(animator.runtimeAnimatorController, Is.EqualTo(controller));
+        }
+
+        [Test]
+        public void SetModel_PropThatReplacesACharacter_HasNoAnimator()
+        {
+            string figurePath = _testAssets.Copy("Figure.fbx");
+            string cratePath = _testAssets.Copy("Crate.fbx");
+            ModelSetupOptions characterOptions = CreateOptions(ModelKind.Character);
+            SetUpImport(figurePath, characterOptions);
+            ModelSetupOptions propOptions = CreateOptions(ModelKind.Prop);
+            SetUpImport(cratePath, propOptions);
+            string prefabPath = $"{_testAssets.Folder}/Wrapped.prefab";
+            Material material = CreateMaterial();
+            SetModel(prefabPath, figurePath, material, characterOptions);
+            var controller =
+                AnimatorController.CreateAnimatorControllerAtPath($"{_testAssets.Folder}/Figure.controller");
+            WrapperPrefab.SetController(prefabPath, controller, _report);
+            var report = new ModelSetupReport();
+
+            WrapperPrefab.SetModel(prefabPath, cratePath, material, propOptions, report);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(report.Lines, Has.None.Contains("animator controller"));
+            Assert.That(Load(prefabPath).GetComponentInChildren<Animator>(true), Is.Null);
+        }
+
+        [Test]
+        public void SetModel_PrefabVariant_FailsAndLeavesItAsItIs()
+        {
+            string modelPath = _testAssets.Copy("Crate.fbx");
+            string basePath = $"{_testAssets.Folder}/Base.prefab";
+            string variantPath = $"{_testAssets.Folder}/Variant.prefab";
+            Material material = CreateMaterial();
+            SetModel(basePath, modelPath, material, CreateOptions(ModelKind.Prop));
+            SaveVariant(basePath, variantPath);
+            byte[] before = File.ReadAllBytes(variantPath);
+
+            WrapperPrefab.SetModel(variantPath, modelPath, material, CreateOptions(ModelKind.Prop), _report);
+
+            Assert.That(_report.Failure, Does.Contain("is a prefab variant"));
+            Assert.That(File.ReadAllBytes(variantPath), Is.EqualTo(before));
+        }
+
         private Material CreateMaterial()
         {
             var material = new Material(Shader.Find(ModelShaders.LitName));
@@ -289,6 +354,23 @@ namespace AngryKoala.Models.Tests
             ModelImportSettings.Apply(importer, options, ModelMeasurement.Measure(Load(modelPath)),
                 new ModelSetupReport());
             importer.SaveAndReimport();
+        }
+
+        // Made in a preview scene, so that the open scene is not marked.
+        private static void SaveVariant(string basePath, string variantPath)
+        {
+            Scene scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(Load(basePath), scene);
+                PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+
+            Assert.That(PrefabUtility.GetPrefabAssetType(Load(variantPath)), Is.EqualTo(PrefabAssetType.Variant));
         }
 
         // A component and a large child far from the origin, as someone might add to a wrapper.

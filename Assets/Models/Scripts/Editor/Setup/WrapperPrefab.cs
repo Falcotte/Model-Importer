@@ -110,6 +110,15 @@ namespace AngryKoala.Models
 
             if (File.Exists(prefabPath))
             {
+                // A variant takes its model from its base prefab, where it cannot be replaced.
+                var prefabAsset = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                if (prefabAsset != null && PrefabUtility.GetPrefabAssetType(prefabAsset) == PrefabAssetType.Variant)
+                {
+                    report.Fail($"'{prefabPath}' is a prefab variant, so its model cannot be replaced: give the " +
+                                "prefab it is a variant of, or another prefab path");
+                    return;
+                }
+
                 ReplaceModel(prefabPath, modelAsset, material, options, report);
                 return;
             }
@@ -180,8 +189,14 @@ namespace AngryKoala.Models
             try
             {
                 Transform model = root.transform.Find(ModelChildName);
+                RuntimeAnimatorController controller = null;
                 if (model != null)
                 {
+                    if (model.TryGetComponent(out Animator oldAnimator))
+                    {
+                        controller = oldAnimator.runtimeAnimatorController;
+                    }
+
                     Object.DestroyImmediate(model.gameObject);
                 }
                 else if (root.transform.childCount > 0 || root.GetComponents<Component>().Length > 1)
@@ -191,7 +206,13 @@ namespace AngryKoala.Models
                     return;
                 }
 
-                AddModel(root, modelAsset, material, options);
+                GameObject newModel = AddModel(root, modelAsset, material, options);
+                if (controller != null && newModel.TryGetComponent(out Animator animator))
+                {
+                    animator.runtimeAnimatorController = controller;
+                    report.Add($"prefab: the model keeps the animator controller '{controller.name}'");
+                }
+
                 Save(root, prefabPath, report);
             }
             finally
@@ -200,7 +221,7 @@ namespace AngryKoala.Models
             }
         }
 
-        private static void AddModel(GameObject root, GameObject modelAsset, Material material,
+        private static GameObject AddModel(GameObject root, GameObject modelAsset, Material material,
             ModelSetupOptions options)
         {
             // Measured under an empty holder, so that what else the root holds does not count.
@@ -225,6 +246,8 @@ namespace AngryKoala.Models
             {
                 animator.applyRootMotion = false;
             }
+
+            return model;
         }
 
         private static Vector3 GetPivotPoint(Bounds bounds, ModelSetupOptions options)
