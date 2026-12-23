@@ -182,10 +182,14 @@ namespace AngryKoala.Models.Tests
 
             _window.ClipModel = Load(paths[2]);
 
-            Assert.That(_window.ClipOptionsText, Is.EqualTo("idle=loop"));
+            Assert.That(_window.ClipOptionsText, Is.Empty);
 
             _window.ClipOptionsText = "walk=inPlace";
             _window.ClipModel = Load(paths[0]);
+
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("walk=inPlace"));
+
+            _window.ClipModel = Load(paths[2]);
 
             Assert.That(_window.ClipOptionsText, Is.EqualTo("walk=inPlace"));
 
@@ -193,6 +197,47 @@ namespace AngryKoala.Models.Tests
             _window.ClipModel = Load(paths[1]);
 
             Assert.That(_window.ClipOptionsText, Is.EqualTo("idle=loop"));
+        }
+
+        [Test]
+        public void ClipModel_ChosenAfterTheClipsWereSetUp_ReplacesTheTypedText()
+        {
+            IReadOnlyList<string> paths = _testAssets.CopyAll("FigureClips.fbx", "Figure.fbx");
+            SetUserData(paths[1], ImporterUserData.Set(string.Empty, ClipSetup.OptionsUserDataKey, "idle=loop"));
+            _window.ClipModel = Load(paths[0]);
+            _window.ClipOptionsText = "walk=inPlace";
+
+            ModelSetupReport report = _window.RunClipSetup();
+            _window.ClipModel = Load(paths[1]);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("idle=loop"));
+        }
+
+        [Test]
+        public void MissingPathNotice_FilesDeletedAndBroughtBack_FollowsThem()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+            string texturePath = $"{_testAssets.Folder}/Flat.png";
+            string prefabPath = $"{_testAssets.Folder}/Stand.prefab";
+            TestTextures.Write(texturePath, 4, 100);
+            AssetDatabase.Refresh();
+            ModelSetup.CreatePlaceholder(prefabPath, Vector3.one);
+            SetUserData(path, ImporterUserData.Set(string.Empty, ModelSetup.OptionsUserDataKey,
+                $"kind=prop;look=lit;baseColor={texturePath};prefab={prefabPath}"));
+            _window.Model = Load(path);
+            Assert.That(_window.MissingPathNotice, Is.Empty);
+
+            AssetDatabase.DeleteAsset(texturePath);
+            AssetDatabase.DeleteAsset(prefabPath);
+
+            Assert.That(_window.MissingPathNotice, Does.Contain($"'{texturePath}'").And.Contain($"'{prefabPath}'"));
+
+            TestTextures.Write(texturePath, 4, 100);
+            AssetDatabase.Refresh();
+            ModelSetup.CreatePlaceholder(prefabPath, Vector3.one);
+
+            Assert.That(_window.MissingPathNotice, Is.Empty);
         }
 
         [Test]

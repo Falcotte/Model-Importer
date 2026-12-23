@@ -132,33 +132,35 @@ namespace AngryKoala.Models
         [SerializeField] private string _reportText = string.Empty;
         internal string ReportText => _reportText;
 
-        // What the last setup of the chosen model used and cannot be loaded now.
-        internal string MissingPathNotice
-        {
-            get
-            {
-                string baseColorNotice = _baseColor == null && _missingBaseColorPath.Length > 0
-                    ? $"The base colour texture of the last setup is gone: '{_missingBaseColorPath}'. \"Set up " +
-                      "model\" will use the texture found by name."
-                    : string.Empty;
-                string prefabNotice = _prefab == null && _missingPrefabPath.Length > 0
-                    ? $"The prefab of the last setup is gone: '{_missingPrefabPath}'. \"Set up model\" will use the " +
-                      "prefab beside the model, under its name, and make it if there is none."
-                    : string.Empty;
-                string separator = baseColorNotice.Length > 0 && prefabNotice.Length > 0 ? "\n" : string.Empty;
-                return baseColorNotice + separator + prefabNotice;
-            }
-        }
-
-        [SerializeField] private string _missingBaseColorPath = string.Empty;
-        [SerializeField] private string _missingPrefabPath = string.Empty;
-
         // Kept to tell text that was filled in from a clips file from text that a person typed.
         [SerializeField] private string _filledClipOptionsText = string.Empty;
 
         [SerializeField] private bool _isModelSectionOpen = true;
         [SerializeField] private bool _isClipSectionOpen;
         [SerializeField] private bool _isPlaceholderSectionOpen;
+
+        // What the last setup of the chosen model used and cannot be loaded now.
+        internal string MissingPathNotice
+        {
+            get
+            {
+                if (!TryGetStoredOptions(out ModelSetupOptions options))
+                {
+                    return string.Empty;
+                }
+
+                string baseColorNotice = _baseColor == null && IsGone<Texture2D>(options.BaseColorPath)
+                    ? $"The base colour texture of the last setup is gone: '{options.BaseColorPath}'. \"Set up " +
+                      "model\" will use the texture found by name."
+                    : string.Empty;
+                string prefabNotice = _prefab == null && IsGone<GameObject>(options.PrefabPath)
+                    ? $"The prefab of the last setup is gone: '{options.PrefabPath}'. \"Set up model\" will use the " +
+                      "prefab beside the model, under its name, and make it if there is none."
+                    : string.Empty;
+                string separator = baseColorNotice.Length > 0 && prefabNotice.Length > 0 ? "\n" : string.Empty;
+                return baseColorNotice + separator + prefabNotice;
+            }
+        }
 
         private Vector2 _scrollPosition;
         private Vector2 _reportScrollPosition;
@@ -242,15 +244,9 @@ namespace AngryKoala.Models
         internal ModelSetupReport RunModelSetup()
         {
             string problem = GetModelProblem();
-            ModelSetupReport report = problem != null
+            return Show(problem != null
                 ? CreateFailedReport(problem)
-                : ModelSetup.SetUp(AssetDatabase.GetAssetPath(_model), BuildOptions());
-            if (report.Succeeded)
-            {
-                ForgetMissingPaths();
-            }
-
-            return Show(report);
+                : ModelSetup.SetUp(AssetDatabase.GetAssetPath(_model), BuildOptions()));
         }
 
         internal ModelSetupReport RunClipSetup()
@@ -267,8 +263,16 @@ namespace AngryKoala.Models
             }
 
             string avatarModelPath = _model != null ? AssetDatabase.GetAssetPath(_model) : null;
-            return Show(ModelSetup.SetUpClips(AssetDatabase.GetAssetPath(_clipModel), avatarModelPath, options,
-                GetClipPrefabPath()));
+            ModelSetupReport report = ModelSetup.SetUpClips(AssetDatabase.GetAssetPath(_clipModel), avatarModelPath,
+                options, GetClipPrefabPath());
+
+            // The text is stored with that clips file now, so another file's text may take its place.
+            if (report.Succeeded)
+            {
+                _filledClipOptionsText = _clipOptionsText;
+            }
+
+            return Show(report);
         }
 
         internal ModelSetupReport RunPlaceholder()
@@ -291,14 +295,7 @@ namespace AngryKoala.Models
             // These belong to one model; left over from another they would change its prefab.
             _baseColor = null;
             _prefab = null;
-            ForgetMissingPaths();
             FillFromModel();
-        }
-
-        private void ForgetMissingPaths()
-        {
-            _missingBaseColorPath = string.Empty;
-            _missingPrefabPath = string.Empty;
         }
 
         private void ChooseClipModel(GameObject clipModel)
@@ -312,15 +309,20 @@ namespace AngryKoala.Models
             FillFromClipModel();
         }
 
-        // The clip options the file was set up with last, unless that would throw away typed text.
+        // The clip options the file was set up with last, or none, unless that would throw away typed text.
         private void FillFromClipModel()
         {
             if ((!string.IsNullOrEmpty(_clipOptionsText) && _clipOptionsText != _filledClipOptionsText)
-                || _clipModel == null
-                || AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(_clipModel)) is not ModelImporter importer
-                || !ImporterUserData.TryGet(importer.userData, ClipSetup.OptionsUserDataKey, out string text))
+                || _clipModel == null)
             {
                 return;
+            }
+
+            string text = string.Empty;
+            if (AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(_clipModel)) is ModelImporter importer
+                && ImporterUserData.TryGet(importer.userData, ClipSetup.OptionsUserDataKey, out string storedText))
+            {
+                text = storedText;
             }
 
             _clipOptionsText = text;
@@ -330,10 +332,7 @@ namespace AngryKoala.Models
         // What the model was set up with last, if it was.
         private void FillFromModel()
         {
-            if (_model == null
-                || AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(_model)) is not ModelImporter importer
-                || !ImporterUserData.TryGet(importer.userData, ModelSetup.OptionsUserDataKey, out string text)
-                || !ModelSetupOptions.TryParse(text, out ModelSetupOptions options, out _))
+            if (!TryGetStoredOptions(out ModelSetupOptions options))
             {
                 return;
             }
@@ -354,14 +353,26 @@ namespace AngryKoala.Models
             if (!string.IsNullOrEmpty(options.BaseColorPath))
             {
                 _baseColor = AssetDatabase.LoadAssetAtPath<Texture2D>(options.BaseColorPath);
-                _missingBaseColorPath = _baseColor == null ? options.BaseColorPath : string.Empty;
             }
 
             if (!string.IsNullOrEmpty(options.PrefabPath))
             {
                 _prefab = AssetDatabase.LoadAssetAtPath<GameObject>(options.PrefabPath);
-                _missingPrefabPath = _prefab == null ? options.PrefabPath : string.Empty;
             }
+        }
+
+        private bool TryGetStoredOptions(out ModelSetupOptions options)
+        {
+            options = null;
+            return _model != null
+                   && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(_model)) is ModelImporter importer
+                   && ImporterUserData.TryGet(importer.userData, ModelSetup.OptionsUserDataKey, out string text)
+                   && ModelSetupOptions.TryParse(text, out options, out _);
+        }
+
+        private static bool IsGone<T>(string assetPath) where T : Object
+        {
+            return !string.IsNullOrEmpty(assetPath) && AssetDatabase.LoadAssetAtPath<T>(assetPath) == null;
         }
 
         private string GetModelProblem()
