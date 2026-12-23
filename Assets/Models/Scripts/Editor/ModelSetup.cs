@@ -166,6 +166,17 @@ namespace AngryKoala.Models
             modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             ModelMeasurement.Result measured = ModelMeasurement.Measure(modelAsset);
             DescribeModel(modelPath, importer, measured, report);
+            AvatarSetup.Describe(modelPath, importer, report);
+
+            // Before anything is written, so that a model that cannot be a character leaves the prefab as it was.
+            if (options.Kind == ModelKind.Character
+                && !(report.HasAvatar && report.IsAvatarValid && report.IsAvatarHuman))
+            {
+                report.Fail($"'{modelPath}' has no valid human avatar, so it cannot be used as a character; the " +
+                            "model's import settings were changed and stay changed, the material and the prefab " +
+                            "were not touched");
+                return;
+            }
 
             Material material = ModelMaterialBuilder.Build(modelPath, options, report);
             if (material == null)
@@ -180,24 +191,18 @@ namespace AngryKoala.Models
             }
 
             DescribeOutline(options, report);
-            AvatarSetup.Describe(modelPath, importer, report);
 
             Transform prefabModel = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform
                 .Find(WrapperPrefab.ModelChildName);
-            DescribePivot(prefabModel.gameObject, options, report);
+
+            // From the model as measured and where the child stands: what was added under the child does not count.
+            Bounds bounds = measured.Bounds;
+            bounds.center += prefabModel.localPosition - modelAsset.transform.localPosition;
+            DescribePivot(bounds, options, report);
             report.Add($"prefab: {prefabPath}");
 
             WarnAboutModel(modelAsset, importer, options, report);
             WarnAboutKeptController(prefabModel, scaleBefore, importer.globalScale, report);
-
-            if (options.Kind == ModelKind.Character
-                && !(report.HasAvatar && report.IsAvatarValid && report.IsAvatarHuman))
-            {
-                report.Fail($"'{modelPath}' has no valid human avatar, so it cannot be used as a character; the " +
-                            $"files written so far (material '{report.MaterialPath}', prefab '{prefabPath}') are " +
-                            "left as they are");
-                return;
-            }
 
             string kind = options.Kind.ToString().ToLowerInvariant();
             string look = options.Look.ToString().ToLowerInvariant();
@@ -314,10 +319,8 @@ namespace AngryKoala.Models
             }
         }
 
-        private static void DescribePivot(GameObject prefabModel, ModelSetupOptions options, ModelSetupReport report)
+        private static void DescribePivot(Bounds bounds, ModelSetupOptions options, ModelSetupReport report)
         {
-            // The model alone, as it stands under the root: whatever else the prefab holds does not count.
-            Bounds bounds = ModelMeasurement.Measure(prefabModel).Bounds;
             var bottomCentre = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
             Vector3 origin = -bottomCentre;
 

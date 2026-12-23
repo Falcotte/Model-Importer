@@ -223,8 +223,49 @@ namespace AngryKoala.Models.Tests
 
             ModelSetupReport report = SetUp(path, "kind=character;look=lit");
 
-            Assert.That(report.Failure, Does.Contain("no valid human avatar").And.Contain("left as they are"));
+            Assert.That(report.Failure, Does.Contain("no valid human avatar").And.Contain("were not touched"));
             Assert.That(report.ToText().Split('\n').Last(), Does.StartWith("RESULT: FAILED "));
+            Assert.That(report.Lines, Has.Some.StartsWith("avatar: "));
+            Assert.That(LoadMaterial($"{_testAssets.Folder}/Crate.mat"), Is.Null);
+            Assert.That(Load($"{_testAssets.Folder}/Crate.prefab"), Is.Null);
+        }
+
+        [Test]
+        public void SetUp_CharacterWithoutAHumanSkeletonForAPlaceholder_LeavesThePrefabAsItIs()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+            string prefabPath = $"{_testAssets.Folder}/Stand.prefab";
+            ModelSetup.CreatePlaceholder(prefabPath, Vector3.one);
+            byte[] before = File.ReadAllBytes(prefabPath);
+            LogAssert.Expect(LogType.Error, new Regex("Required human bone"));
+
+            ModelSetupReport report = SetUp(path, $"kind=character;look=lit;prefab={prefabPath}");
+
+            Assert.That(report.Succeeded, Is.False);
+            Assert.That(report.MaterialPath, Is.Null);
+            Assert.That(report.PrefabPath, Is.Null);
+            Assert.That(File.ReadAllBytes(prefabPath), Is.EqualTo(before));
+            Assert.That(LoadMaterial($"{_testAssets.Folder}/Crate.mat"), Is.Null);
+        }
+
+        [Test]
+        public void SetUp_AgainWithSomethingAddedUnderTheModel_ReportsThePivotOfTheModelAlone()
+        {
+            string path = _testAssets.Copy("Crate.fbx");
+            ModelSetupReport first = SetUpDone(path, "kind=prop;look=lit;pivot=bottom");
+            GameObject root = PrefabUtility.LoadPrefabContents(first.PrefabPath);
+            GameObject added = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            SceneManager.MoveGameObjectToScene(added, root.scene);
+            added.transform.SetParent(root.transform.Find(WrapperPrefab.ModelChildName), false);
+            added.transform.localPosition = new Vector3(10f, -10f, 10f);
+            PrefabUtility.SaveAsPrefabAsset(root, first.PrefabPath);
+            PrefabUtility.UnloadPrefabContents(root);
+
+            ModelSetupReport second = SetUpDone(path, "kind=prop;look=lit;pivot=bottom");
+
+            Assert.That(second.Lines.Single(line => line.StartsWith("pivot: ")),
+                Is.EqualTo(first.Lines.Single(line => line.StartsWith("pivot: "))));
+            Assert.That(first.Lines, Has.Some.StartsWith("pivot: the prefab's origin is at 0, 0, 0 m"));
         }
 
         [Test]
