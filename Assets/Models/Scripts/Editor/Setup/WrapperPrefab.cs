@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -22,6 +23,9 @@ namespace AngryKoala.Models
         private const string _holderName = "PivotMeasurement";
         private const string _cubeMeshName = "Cube.fbx";
         private const string _builtinMaterialName = "Default-Diffuse.mat";
+        private const string _controllerProperty = "m_Controller";
+        private const int _placeholderComponentCount = 3;
+        private const int _namedAdditionCount = 5;
 
         public static string GetDefaultPath(string modelPath)
         {
@@ -112,7 +116,7 @@ namespace AngryKoala.Models
 
             if (File.Exists(prefabPath))
             {
-                ReplaceModel(prefabPath, modelAsset, material, options, report);
+                UpdatePrefab(prefabPath, modelAsset, material, options, report);
                 return;
             }
 
@@ -190,6 +194,11 @@ namespace AngryKoala.Models
                 return false;
             }
 
+            if (!CheckScripts(prefabAsset, prefabPath, report))
+            {
+                return false;
+            }
+
             // A variant takes its model from its base prefab, where it cannot be replaced.
             if (PrefabUtility.GetPrefabAssetType(prefabAsset) == PrefabAssetType.Variant)
             {
@@ -198,11 +207,19 @@ namespace AngryKoala.Models
                 return false;
             }
 
-            if (prefabAsset.transform.Find(ModelChildName) == null
+            Transform model = prefabAsset.transform.Find(ModelChildName);
+            if (model == null
                 && (prefabAsset.transform.childCount > 0 || prefabAsset.GetComponents<Component>().Length > 1))
             {
                 report.Fail($"'{prefabPath}' is not a wrapper made by this package: it has no child " +
                             $"'{ModelChildName}' but holds other things");
+                return false;
+            }
+
+            if (model != null && !IsModelInstance(model.gameObject) && !IsPlaceholder(model.gameObject))
+            {
+                report.Fail($"'{prefabPath}' cannot take the model: its child '{ModelChildName}' is not a model or " +
+                            "a placeholder made by this package: rename that child or give another prefab path");
                 return false;
             }
 
@@ -238,6 +255,11 @@ namespace AngryKoala.Models
                 return false;
             }
 
+            if (!CheckScripts(prefabAsset, prefabPath, report))
+            {
+                return false;
+            }
+
             Transform model = prefabAsset.transform.Find(ModelChildName);
             if (model == null || !model.TryGetComponent(out Animator _))
             {
@@ -249,29 +271,20 @@ namespace AngryKoala.Models
             return true;
         }
 
-        private static void ReplaceModel(string prefabPath, GameObject modelAsset, Material material,
+        private static void UpdatePrefab(string prefabPath, GameObject modelAsset, Material material,
             ModelSetupOptions options, ModelSetupReport report)
         {
             GameObject root = PrefabUtility.LoadPrefabContents(prefabPath);
             try
             {
                 Transform model = root.transform.Find(ModelChildName);
-                RuntimeAnimatorController controller = null;
-                if (model != null)
+                if (model != null && IsInstanceOf(model.gameObject, modelAsset))
                 {
-                    if (model.TryGetComponent(out Animator oldAnimator))
-                    {
-                        controller = oldAnimator.runtimeAnimatorController;
-                    }
-
-                    Object.DestroyImmediate(model.gameObject);
+                    UpdateModel(model.gameObject, modelAsset, material, options, report);
                 }
-
-                GameObject newModel = AddModel(root, modelAsset, material, options);
-                if (controller != null && newModel.TryGetComponent(out Animator animator))
+                else
                 {
-                    animator.runtimeAnimatorController = controller;
-                    report.Add($"prefab: the model keeps the animator controller '{controller.name}'");
+                    ReplaceModel(root, model, modelAsset, material, options, report);
                 }
 
                 Save(root, prefabPath, report);
@@ -282,33 +295,90 @@ namespace AngryKoala.Models
             }
         }
 
+        // The instance stays, so that what was added to it and what refers into it stays too.
+        private static void UpdateModel(GameObject model, GameObject modelAsset, Material material,
+            ModelSetupOptions options, ModelSetupReport report)
+        {
+            bool hasAnimator = model.TryGetComponent(out Animator animator);
+
+            // Before anything is set on the instance: writing the overrides back would undo it.
+            if (!hasAnimator)
+            {
+                DropOrphanedController(model, report);
+            }
+
+            ConfigureModel(model, modelAsset, material, options);
+
+            if (hasAnimator && animator.runtimeAnimatorController != null)
+            {
+                ReportKeptController(animator.runtimeAnimatorController, report);
+            }
+        }
+
+        private static void ReplaceModel(GameObject root, Transform oldModel, GameObject modelAsset,
+            Material material, ModelSetupOptions options, ModelSetupReport report)
+        {
+            RuntimeAnimatorController controller = null;
+            if (oldModel != null)
+            {
+                if (oldModel.TryGetComponent(out Animator oldAnimator))
+                {
+                    controller = oldAnimator.runtimeAnimatorController;
+                }
+
+                if (IsModelInstance(oldModel.gameObject))
+                {
+                    WarnAboutAdditions(oldModel.gameObject, report);
+                }
+
+                Object.DestroyImmediate(oldModel.gameObject);
+            }
+
+            GameObject newModel = AddModel(root, modelAsset, material, options);
+            if (controller != null && newModel.TryGetComponent(out Animator animator))
+            {
+                animator.runtimeAnimatorController = controller;
+                ReportKeptController(controller, report);
+            }
+        }
+
         private static GameObject AddModel(GameObject root, GameObject modelAsset, Material material,
             ModelSetupOptions options)
         {
-            // Measured under an empty holder, so that what else the root holds does not count.
-            GameObject holder = CreateObject(_holderName, root.scene);
             var model = (GameObject)PrefabUtility.InstantiatePrefab(modelAsset, root.scene);
             model.name = ModelChildName;
-            model.transform.SetParent(holder.transform, false);
-            Bounds bounds = ModelMeasurement.MeasureUnder(holder.transform).Bounds;
-
             model.transform.SetParent(root.transform, false);
             model.transform.SetAsFirstSibling();
-            Object.DestroyImmediate(holder);
+            ConfigureModel(model, modelAsset, material, options);
+            return model;
+        }
 
-            if (options.Pivot != ModelPivot.Keep)
-            {
-                model.transform.localPosition -= GetPivotPoint(bounds, options);
-            }
+        private static void ConfigureModel(GameObject model, GameObject modelAsset, Material material,
+            ModelSetupOptions options)
+        {
+            // Set from the asset each time, so that a repeated setup does not move the pivot further.
+            Transform source = modelAsset.transform;
+            model.transform.localPosition = source.localPosition - MeasurePivotPoint(modelAsset, model.scene, options);
+            model.transform.localRotation = source.localRotation;
+            model.transform.localScale = source.localScale;
 
             AssignMaterial(model, material);
 
-            if (options.Kind == ModelKind.Character && model.TryGetComponent(out Animator animator))
+            if (model.TryGetComponent(out Animator animator))
             {
                 animator.applyRootMotion = false;
             }
+        }
 
-            return model;
+        // On a fresh instance under an empty holder, so that nothing that was added to the prefab counts.
+        private static Vector3 MeasurePivotPoint(GameObject modelAsset, Scene scene, ModelSetupOptions options)
+        {
+            GameObject holder = CreateObject(_holderName, scene);
+            var model = (GameObject)PrefabUtility.InstantiatePrefab(modelAsset, scene);
+            model.transform.SetParent(holder.transform, false);
+            Bounds bounds = ModelMeasurement.MeasureUnder(holder.transform).Bounds;
+            Object.DestroyImmediate(holder);
+            return GetPivotPoint(bounds, options);
         }
 
         private static Vector3 GetPivotPoint(Bounds bounds, ModelSetupOptions options)
@@ -323,14 +393,116 @@ namespace AngryKoala.Models
             };
         }
 
+        // Only the model's own renderers: what a person added under the model keeps its materials.
         private static void AssignMaterial(GameObject model, Material material)
         {
             foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>(true))
             {
-                var materials = new Material[renderer.sharedMaterials.Length];
+                Renderer source = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
+                if (source == null || PrefabUtility.GetNearestPrefabInstanceRoot(renderer.gameObject) != model)
+                {
+                    continue;
+                }
+
+                var materials = new Material[source.sharedMaterials.Length];
                 Array.Fill(materials, material);
                 renderer.sharedMaterials = materials;
             }
+        }
+
+        private static bool IsModelInstance(GameObject model)
+        {
+            return PrefabUtility.IsAnyPrefabInstanceRoot(model)
+                   && AssetImporter.GetAtPath(GetSourcePath(model)) is ModelImporter;
+        }
+
+        private static bool IsInstanceOf(GameObject model, GameObject modelAsset)
+        {
+            return PrefabUtility.IsAnyPrefabInstanceRoot(model)
+                   && GetSourcePath(model) == AssetDatabase.GetAssetPath(modelAsset);
+        }
+
+        private static string GetSourcePath(GameObject model)
+        {
+            return AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(model));
+        }
+
+        // What CreatePlaceholder makes, and nothing that was added to it.
+        private static bool IsPlaceholder(GameObject model)
+        {
+            return !PrefabUtility.IsPartOfPrefabInstance(model)
+                   && model.transform.childCount == 0
+                   && model.GetComponents<Component>().Length == _placeholderComponentCount
+                   && model.TryGetComponent(out MeshRenderer _)
+                   && model.TryGetComponent(out MeshFilter meshFilter)
+                   && meshFilter.sharedMesh == Resources.GetBuiltinResource<Mesh>(_cubeMeshName);
+        }
+
+        private static void ReportKeptController(RuntimeAnimatorController controller, ModelSetupReport report)
+        {
+            report.Add($"prefab: the model keeps the animator controller '{controller.name}'");
+        }
+
+        // The controller stays behind as an override without a target when a reimport takes the Animator away.
+        private static void DropOrphanedController(GameObject model, ModelSetupReport report)
+        {
+            PropertyModification[] modifications = PrefabUtility.GetPropertyModifications(model);
+            PropertyModification orphan = Array.Find(modifications,
+                modification => modification.target == null
+                                && modification.propertyPath == _controllerProperty
+                                && modification.objectReference is RuntimeAnimatorController);
+            if (orphan == null)
+            {
+                return;
+            }
+
+            report.Add($"prefab: the model has no Animator any more, so the animator controller " +
+                       $"'{orphan.objectReference.name}' was dropped with it");
+            PrefabUtility.SetPropertyModifications(model,
+                Array.FindAll(modifications, modification => modification != orphan));
+        }
+
+        private static void WarnAboutAdditions(GameObject model, ModelSetupReport report)
+        {
+            var names = new List<string>();
+            foreach (AddedGameObject added in PrefabUtility.GetAddedGameObjects(model))
+            {
+                names.Add($"'{added.instanceGameObject.name}'");
+            }
+
+            foreach (AddedComponent added in PrefabUtility.GetAddedComponents(model))
+            {
+                names.Add($"{added.instanceComponent.GetType().Name} on '{added.instanceComponent.name}'");
+            }
+
+            if (names.Count == 0)
+            {
+                return;
+            }
+
+            int namedCount = Mathf.Min(names.Count, _namedAdditionCount);
+            string list = string.Join(", ", names.GetRange(0, namedCount));
+            if (names.Count > namedCount)
+            {
+                list += $" and {names.Count - namedCount} more";
+            }
+
+            report.Warn($"what had been added to the old model in the prefab went with it: {list}");
+        }
+
+        private static bool CheckScripts(GameObject prefabAsset, string prefabPath, ModelSetupReport report)
+        {
+            foreach (Transform transform in prefabAsset.GetComponentsInChildren<Transform>(true))
+            {
+                if (GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(transform.gameObject) > 0)
+                {
+                    report.Fail($"'{prefabPath}' has a missing script on '{transform.name}', so Unity will not save " +
+                                "it: remove that component or bring its script back first");
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         // In a preview scene, so that nothing shows in or marks the open scene.
@@ -366,19 +538,28 @@ namespace AngryKoala.Models
 
         private static bool CheckPath(string prefabPath, ModelSetupReport report)
         {
-            if (prefabPath != null
-                && prefabPath.StartsWith(_assetsPrefix, StringComparison.Ordinal)
-                && prefabPath.EndsWith(_prefabExtension, StringComparison.OrdinalIgnoreCase)
-                && !prefabPath.Contains("\\")
-                && !prefabPath.Contains("/../")
-                && Path.GetFileNameWithoutExtension(prefabPath).Length > 0)
+            if (prefabPath == null
+                || !prefabPath.StartsWith(_assetsPrefix, StringComparison.Ordinal)
+                || !prefabPath.EndsWith(_prefabExtension, StringComparison.OrdinalIgnoreCase)
+                || prefabPath.Contains("\\")
+                || prefabPath.Contains("/../")
+                || Path.GetFileNameWithoutExtension(prefabPath).Length == 0)
             {
-                return true;
+                report.Fail($"the prefab path must start with {_assetsPrefix} and end in {_prefabExtension}, not " +
+                            $"'{prefabPath}'");
+                return false;
             }
 
-            report.Fail($"the prefab path must start with {_assetsPrefix} and end in {_prefabExtension}, not " +
-                        $"'{prefabPath}'");
-            return false;
+            foreach (string part in prefabPath.Split('/'))
+            {
+                if (!ModelFiles.IsImportedName(part))
+                {
+                    report.Fail($"the prefab path '{prefabPath}' has a part '{part}' that Unity does not import");
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private static bool IsAboveZero(float value)

@@ -1,10 +1,15 @@
+using System;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Animations;
 using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
 
 namespace AngryKoala.Models.Tests
 {
@@ -16,6 +21,7 @@ namespace AngryKoala.Models.Tests
 
         private const float _tolerance = 0.001f;
         private const string _extraChildName = "Extra";
+        private const string _missingGuid = "0123456789abcdef0123456789abcdef";
 
         [SetUp]
         public void SetUp()
@@ -333,11 +339,266 @@ namespace AngryKoala.Models.Tests
             Assert.That(File.ReadAllBytes(variantPath), Is.EqualTo(before));
         }
 
+        [Test]
+        public void SetModel_SameModelAgain_KeepsTheChildAndWhatWasAddedToIt()
+        {
+            string modelPath = _testAssets.Copy("Figure.fbx");
+            ModelSetupOptions options = CreateOptions(ModelKind.Character);
+            SetUpImport(modelPath, options);
+            string prefabPath = WrapperPrefab.GetDefaultPath(modelPath);
+            Material material = CreateMaterial();
+            SetModel(prefabPath, modelPath, material, options);
+            var otherMaterial = new Material(Shader.Find(ModelShaders.LitName));
+            AssetDatabase.CreateAsset(otherMaterial, $"{_testAssets.Folder}/Other.mat");
+            EditPrefab(prefabPath, root =>
+            {
+                Transform model = root.transform.Find(WrapperPrefab.ModelChildName);
+                Transform hand = FindBelow(model, "RightHand");
+                AddSocket(hand, "Socket").GetComponent<Renderer>().sharedMaterial = otherMaterial;
+                model.gameObject.AddComponent<BoxCollider>();
+                model.GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterial = otherMaterial;
+                root.AddComponent<PositionConstraint>()
+                    .AddSource(new ConstraintSource { sourceTransform = hand, weight = 1f });
+            });
+            long fileId = GetModelFileId(prefabPath);
+
+            SetModel(prefabPath, modelPath, material, options);
+
+            Assert.That(GetModelFileId(prefabPath), Is.EqualTo(fileId));
+            GameObject reloaded = Load(prefabPath);
+            Transform kept = reloaded.transform.Find(WrapperPrefab.ModelChildName);
+            Transform keptHand = FindBelow(kept, "RightHand");
+            Transform socket = keptHand.Find("Socket");
+            Assert.That(socket, Is.Not.Null);
+            Assert.That(socket.GetComponent<Renderer>().sharedMaterial, Is.EqualTo(otherMaterial));
+            Assert.That(kept.GetComponent<BoxCollider>(), Is.Not.Null);
+            Assert.That(reloaded.GetComponent<PositionConstraint>().GetSource(0).sourceTransform,
+                Is.EqualTo(keptHand));
+            Assert.That(kept.GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterials,
+                Has.All.EqualTo(material));
+        }
+
+        [TestCase(ModelPivot.Keep)]
+        [TestCase(ModelPivot.Bottom)]
+        [TestCase(ModelPivot.Custom)]
+        public void SetModel_Repeated_DoesNotMoveThePivot(ModelPivot pivot)
+        {
+            string modelPath = _testAssets.Copy("Crate.fbx");
+            ModelSetupOptions options = CreateOptions(ModelKind.Prop);
+            options.Pivot = pivot;
+            options.PivotPoint = new Vector3(0.1f, 0.2f, 0.3f);
+            SetUpImport(modelPath, options);
+            string prefabPath = $"{_testAssets.Folder}/Wrapped.prefab";
+            Material material = CreateMaterial();
+            SetModel(prefabPath, modelPath, material, options);
+            EditPrefab(prefabPath, root =>
+                AddSocket(root.transform.GetChild(0), "Socket").localPosition = new Vector3(10f, -10f, 10f));
+            Transform first = Load(prefabPath).transform.GetChild(0);
+            Vector3 position = first.localPosition;
+            Quaternion rotation = first.localRotation;
+            Vector3 scale = first.localScale;
+            Assert.That(Quaternion.Angle(rotation, Quaternion.identity), Is.GreaterThan(1f));
+
+            SetModel(prefabPath, modelPath, material, options);
+            SetModel(prefabPath, modelPath, material, options);
+
+            Transform third = Load(prefabPath).transform.GetChild(0);
+            AssertVector(third.localPosition, position);
+            AssertVector(third.localScale, scale);
+            Assert.That(Quaternion.Angle(third.localRotation, rotation), Is.Zero.Within(_tolerance));
+
+            // After a size change the kept child stands where a new one would.
+            options.Size = 1.2f;
+            SetUpImport(modelPath, options);
+            SetModel(prefabPath, modelPath, material, options);
+            string freshPath = $"{_testAssets.Folder}/Fresh.prefab";
+            SetModel(freshPath, modelPath, material, options);
+
+            Transform resized = Load(prefabPath).transform.GetChild(0);
+            Transform fresh = Load(freshPath).transform.GetChild(0);
+            AssertVector(resized.localPosition, fresh.localPosition);
+            AssertVector(resized.localScale, fresh.localScale);
+            Assert.That(Quaternion.Angle(resized.localRotation, fresh.localRotation), Is.Zero.Within(_tolerance));
+        }
+
+        [Test]
+        public void SetModel_OtherModelWithAdditions_ReplacesItAndWarnsNamingThem()
+        {
+            string modelPath = _testAssets.Copy("Crate.fbx");
+            string otherPath = _testAssets.Copy("CrateYUp.fbx");
+            string prefabPath = $"{_testAssets.Folder}/Wrapped.prefab";
+            Material material = CreateMaterial();
+            SetModel(prefabPath, modelPath, material, CreateOptions(ModelKind.Prop));
+            EditPrefab(prefabPath, root =>
+            {
+                Transform model = root.transform.GetChild(0);
+                for (int number = 1; number <= 6; number++)
+                {
+                    AddSocket(model, $"Socket{number}");
+                }
+
+                model.gameObject.AddComponent<BoxCollider>();
+            });
+            var report = new ModelSetupReport();
+
+            WrapperPrefab.SetModel(prefabPath, otherPath, material, CreateOptions(ModelKind.Prop), report);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(report.Warnings, Has.Count.EqualTo(1));
+            Assert.That(report.Warnings[0], Does.Contain("'Socket1'").And.Contain("'Socket5'").And
+                .Contain("and 2 more").And.Contain("went with it"));
+            Transform replaced = Load(prefabPath).transform.GetChild(0);
+            Assert.That(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(replaced.gameObject),
+                Is.EqualTo(otherPath));
+            Assert.That(replaced.Find("Socket1"), Is.Null);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SetModel_HandMadeModel_IsRefusedAndLeftAsItIs(bool holdsAChild)
+        {
+            string modelPath = _testAssets.Copy("Crate.fbx");
+            string prefabPath = $"{_testAssets.Folder}/Stand.prefab";
+            WrapperPrefab.CreatePlaceholder(prefabPath, Vector3.one, _report);
+            EditPrefab(prefabPath, root =>
+            {
+                Transform model = root.transform.GetChild(0);
+                if (holdsAChild)
+                {
+                    AddSocket(model, _extraChildName);
+                }
+                else
+                {
+                    model.gameObject.AddComponent<BoxCollider>();
+                }
+            });
+            byte[] before = File.ReadAllBytes(prefabPath);
+            var report = new ModelSetupReport();
+
+            WrapperPrefab.SetModel(prefabPath, modelPath, CreateMaterial(), CreateOptions(ModelKind.Prop), report);
+
+            Assert.That(report.Failure, Does.Contain("not a model or a placeholder"));
+            Assert.That(File.ReadAllBytes(prefabPath), Is.EqualTo(before));
+        }
+
+        [TestCase("Assets/Hidden~/Stand.prefab")]
+        [TestCase("Assets/.hidden/Stand.prefab")]
+        [TestCase("Assets/Dot./Stand.prefab")]
+        public void CheckModelTarget_PathUnityDoesNotImport_IsRefused(string prefabPath)
+        {
+            bool canTake = WrapperPrefab.CheckModelTarget(prefabPath, _report);
+
+            Assert.That(canTake, Is.False);
+            Assert.That(_report.Failure, Does.Contain("Unity does not import"));
+        }
+
+        [Test]
+        public void CheckTargets_PrefabWithAMissingScript_AreRefused()
+        {
+            string prefabPath = $"{_testAssets.Folder}/Stand.prefab";
+            WrapperPrefab.CreatePlaceholder(prefabPath, Vector3.one, _report);
+            var scriptType = Type.GetType("UnityEngine.Rendering.Volume, Unity.RenderPipelines.Core.Runtime", true);
+            EditPrefab(prefabPath, root => root.AddComponent(scriptType));
+            string text = File.ReadAllText(prefabPath);
+            File.WriteAllText(prefabPath,
+                Regex.Replace(text, "(m_Script: {fileID: 11500000, guid: )[0-9a-f]{32}", "${1}" + _missingGuid));
+            AssetDatabase.ImportAsset(prefabPath, ImportAssetOptions.ForceUpdate);
+            var controllerReport = new ModelSetupReport();
+
+            bool canTakeModel = WrapperPrefab.CheckModelTarget(prefabPath, _report);
+            bool canTakeController = WrapperPrefab.CheckControllerTarget(prefabPath, controllerReport);
+
+            Assert.That(canTakeModel || canTakeController, Is.False);
+            Assert.That(_report.Failure, Does.Contain("missing script"));
+            Assert.That(controllerReport.Failure, Does.Contain("missing script"));
+        }
+
+        [Test]
+        public void SetModel_CharacterAgainAsAProp_ReportsTheDroppedController()
+        {
+            string modelPath = _testAssets.Copy("Figure.fbx");
+            ModelSetupOptions characterOptions = CreateOptions(ModelKind.Character);
+            SetUpImport(modelPath, characterOptions);
+            string prefabPath = WrapperPrefab.GetDefaultPath(modelPath);
+            Material material = CreateMaterial();
+            SetModel(prefabPath, modelPath, material, characterOptions);
+            var controller =
+                AnimatorController.CreateAnimatorControllerAtPath($"{_testAssets.Folder}/Figure.controller");
+            WrapperPrefab.SetController(prefabPath, controller, _report);
+            ModelSetupOptions propOptions = CreateOptions(ModelKind.Prop);
+            SetUpImport(modelPath, propOptions);
+            var report = new ModelSetupReport();
+            var secondReport = new ModelSetupReport();
+            var propMaterial = new Material(Shader.Find(ModelShaders.LitName));
+            AssetDatabase.CreateAsset(propMaterial, $"{_testAssets.Folder}/Prop.mat");
+            propOptions.Pivot = ModelPivot.Custom;
+            propOptions.PivotPoint = new Vector3(0.1f, 0.2f, 0.3f);
+            EditPrefab(prefabPath, root =>
+                AddSocket(FindBelow(root.transform.GetChild(0), "RightHand"), "Socket"));
+
+            WrapperPrefab.SetModel(prefabPath, modelPath, propMaterial, propOptions, report);
+
+            // What the run that drops the controller changes has to be saved with it.
+            Transform propModel = Load(prefabPath).transform.GetChild(0);
+            AssertVector(propModel.localPosition, -propOptions.PivotPoint);
+            // As a prop the mesh need not be skinned any more.
+            Assert.That(FindBelow(propModel, "Figure").GetComponent<Renderer>().sharedMaterials,
+                Has.All.EqualTo(propMaterial));
+            Assert.That(FindBelow(propModel, "RightHand").Find("Socket"), Is.Not.Null);
+
+            WrapperPrefab.SetModel(prefabPath, modelPath, material, propOptions, secondReport);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(report.Lines, Has.Some.Contains("'Figure' was dropped"));
+            Assert.That(secondReport.Lines, Has.None.Contains("animator controller"));
+
+            SetUpImport(modelPath, characterOptions);
+            SetModel(prefabPath, modelPath, material, characterOptions);
+
+            var animator = Load(prefabPath).transform.GetChild(0).GetComponent<Animator>();
+            Assert.That(animator.runtimeAnimatorController, Is.Null);
+        }
+
         private Material CreateMaterial()
         {
             var material = new Material(Shader.Find(ModelShaders.LitName));
             AssetDatabase.CreateAsset(material, $"{_testAssets.Folder}/Wrapper.mat");
             return material;
+        }
+
+        private static void EditPrefab(string prefabPath, Action<GameObject> edit)
+        {
+            GameObject root = PrefabUtility.LoadPrefabContents(prefabPath);
+            try
+            {
+                edit.Invoke(root);
+                PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(root);
+            }
+        }
+
+        private static Transform AddSocket(Transform parent, string name)
+        {
+            GameObject socket = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            SceneManager.MoveGameObjectToScene(socket, parent.gameObject.scene);
+            socket.name = name;
+            socket.transform.SetParent(parent, false);
+            return socket.transform;
+        }
+
+        private static Transform FindBelow(Transform parent, string name)
+        {
+            return parent.GetComponentsInChildren<Transform>(true).Single(child => child.name == name);
+        }
+
+        private static long GetModelFileId(string prefabPath)
+        {
+            GameObject model = Load(prefabPath).transform.Find(WrapperPrefab.ModelChildName).gameObject;
+            Assert.That(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(model, out string _, out long fileId), Is.True);
+            return fileId;
         }
 
         private void SetModel(string prefabPath, string modelPath, Material material, ModelSetupOptions options)

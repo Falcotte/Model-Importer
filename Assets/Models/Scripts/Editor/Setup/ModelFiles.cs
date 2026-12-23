@@ -145,7 +145,7 @@ namespace AngryKoala.Models
         }
 
         // Unity skips names that start with a dot or end with a tilde, and Windows drops a dot or space at the end.
-        private static bool IsImportedName(string name)
+        internal static bool IsImportedName(string name)
         {
             return name.Length > 0
                    && !name.StartsWith(_hiddenPrefix, StringComparison.Ordinal)
