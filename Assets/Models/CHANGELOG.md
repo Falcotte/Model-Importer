@@ -6,4 +6,19 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
-- Package manifest and the editor assembly.
+- `ModelSetup.SetUp(string modelPath, ModelSetupOptions options)`: import settings, a size in metres through the importer's scale factor, a material, a Humanoid avatar for a character and a wrapper prefab.
+- `ModelSetup.SetUpClips(string clipModelPath, string avatarModelPath, ClipOptions options, string prefabPath)`: the avatar copied from the character's model, the loop and root motion settings of each clip, and an animator controller with one state per clip.
+- `ModelSetup.CreatePlaceholder(string prefabPath, Vector3 size)`: a wrapper prefab with a box that a model later replaces.
+- `ModelSetup.CopyIntoProject(string sourceFilePath, string targetFolder, string newName)`: copies a file into the project, with the `.fbm` folder of a model.
+- `ModelCommands` with `SetUpModel`, `SetUpClips`, `CreatePlaceholder` and `CopyIntoProject`: the same four with text in and text out, for an agent. They never throw, and the last line of what they return is `RESULT: DONE ...` or `RESULT: FAILED ...`.
+- `ModelSetupOptions` with the text form `key=value;key=value` (`kind`, `look`, `size`, `sizeAxis`, `pivot`, `outlineWidth`, `baseColor`, `prefab`), and the enums `ModelKind`, `ModelLook`, `SizeAxis` and `ModelPivot`.
+- `ClipOptions` with the text form `clip=flag,flag|clip=flag`, and `ClipFlags` (`Loop`, `InPlace`, `Blend` and `Centred`).
+- `ModelSetupReport` and the `ClipReport` readonly struct: what a setup did, its warnings, and `ToText()` and `WriteTo(string filePath)`.
+- `WrapperPrefab.GetDefaultPath(string modelPath)` and `WrapperPrefab.ModelChildName`.
+- Editor window `Angry Koala/Models/Model Setup`, with the sections Model, Clips and Placeholder and the last report.
+- Shader `Angry Koala/Models/Toon Outline`: two-tone cel shading with an inverted-hull outline whose width is in world units.
+- Outline bake during import, for a model whose importer user data holds `OutlineBakeSettings`: a smoothed outline direction and a width scale in UV channel 3.
+- Materials for the looks `lit` (`Universal Render Pipeline/Lit`) and `cel`, with textures found by the end of their names and metallic and roughness packed into one picture.
+- Edit Mode tests in `Tests/Editor`, with Blender-made fixtures in `Tests/Editor/Fixtures~`.
+- Assembly definitions `AngryKoala.Models.Editor` and `AngryKoala.Models.Tests.Editor`.
+- `package.json` for distribution as a UPM package from `Assets/Models`.
