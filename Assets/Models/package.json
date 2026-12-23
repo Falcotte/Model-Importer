@@ -1,0 +1,15 @@
+{
+  "name": "com.angrykoala.models",
+  "version": "1.0.0",
+  "displayName": "Angry Koala Models",
+  "description": "Editor tooling that turns a generated 3D model (an FBX with its textures) into a prefab a game can use: real size, a URP Lit or cel shaded material with an outline, a Humanoid avatar, animation clips and a wrapper prefab.",
+  "unity": "6000.3",
+  "author": {
+    "name": "Angry Koala"
+  },
+  "dependencies": {
+    "com.unity.render-pipelines.universal": "17.3.0",
+    "com.unity.modules.animation": "1.0.0",
+    "com.unity.modules.imageconversion": "1.0.0"
+  }
+}
