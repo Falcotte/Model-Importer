@@ -8,9 +8,12 @@ namespace AngryKoala.Models.Tests
 {
     public sealed class OutlinePostprocessorTests
     {
+        private readonly List<Object> _createdObjects = new();
+
         private TestAssets _testAssets;
 
         private const float _scaleTolerance = 0.01f;
+        private const float _matrixTolerance = 0.0001f;
 
         // Far wider than a real line, so that the parts of the small fixture are thin against it.
         private const float _wideReferenceWidth = 0.5f;
@@ -24,6 +27,12 @@ namespace AngryKoala.Models.Tests
         [TearDown]
         public void TearDown()
         {
+            foreach (Object createdObject in _createdObjects)
+            {
+                Object.DestroyImmediate(createdObject);
+            }
+
+            _createdObjects.Clear();
             _testAssets.Dispose();
             TestAssets.AssertNoneLeft();
         }
@@ -104,6 +113,93 @@ namespace AngryKoala.Models.Tests
 
             Assert.That(AssetImporter.GetAtPath(path).userData, Is.EqualTo(userData));
             Assert.That(LoadMeshes(path)[0].HasVertexAttribute(VertexAttribute.TexCoord3), Is.True);
+        }
+
+        [Test]
+        public void CollectTargets_ScaledRoot_KeepsTheScaleOfTheRoot()
+        {
+            GameObject root = CreateMeshObject("Root", CreateBox(Vector3.one));
+            root.transform.localScale = Vector3.one * 2f;
+
+            List<OutlineBakeTarget> targets = OutlinePostprocessor.CollectTargets(root, new List<string>());
+
+            Assert.That(targets, Has.Count.EqualTo(1));
+            AssertSameMatrix(targets[0].MeshToModel, Matrix4x4.Scale(Vector3.one * 2f));
+        }
+
+        [Test]
+        public void CollectTargets_TurnedAndMovedChild_GivesItsWorldMatrix()
+        {
+            GameObject root = CreateMeshObject("Root", null);
+            root.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+            GameObject child = CreateMeshObject("Child", CreateBox(Vector3.one));
+            child.transform.SetParent(root.transform, false);
+            child.transform.localPosition = new Vector3(0.2f, -0.3f, 0.4f);
+            child.transform.localRotation = Quaternion.Euler(10f, 20f, 30f);
+
+            List<OutlineBakeTarget> targets = OutlinePostprocessor.CollectTargets(root, new List<string>());
+
+            Assert.That(targets, Has.Count.EqualTo(1));
+            AssertSameMatrix(targets[0].MeshToModel, child.transform.localToWorldMatrix);
+        }
+
+        [Test]
+        public void CollectTargets_HalfSizeMeshUnderDoubleRoot_BakesTheSameWidthScales()
+        {
+            var size = new Vector3(0.4f, 0.006f, 0.4f);
+            Mesh whole = CreateBox(size);
+            Mesh half = CreateBox(size * 0.5f);
+            GameObject wholeRoot = CreateMeshObject("Whole", whole);
+            GameObject halfRoot = CreateMeshObject("Half", half);
+            halfRoot.transform.localScale = Vector3.one * 2f;
+
+            Bake(wholeRoot);
+            Bake(halfRoot);
+
+            List<float> expected = GetSortedScales(whole);
+            List<float> actual = GetSortedScales(half);
+            Assert.That(expected[0], Is.LessThan(1f));
+            Assert.That(actual.Count, Is.EqualTo(expected.Count));
+            for (int index = 0; index < expected.Count; index++)
+            {
+                Assert.That(actual[index], Is.EqualTo(expected[index]).Within(_scaleTolerance), $"scale {index}");
+            }
+        }
+
+        private Mesh CreateBox(Vector3 size)
+        {
+            Mesh mesh = TestMeshes.CreateBox(size, Vector3.zero);
+            _createdObjects.Add(mesh);
+            return mesh;
+        }
+
+        private GameObject CreateMeshObject(string name, Mesh mesh)
+        {
+            var gameObject = new GameObject(name) { hideFlags = HideFlags.HideAndDontSave };
+            _createdObjects.Add(gameObject);
+            if (mesh != null)
+            {
+                gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+            }
+
+            return gameObject;
+        }
+
+        private static void Bake(GameObject root)
+        {
+            var warnings = new List<string>();
+            OutlineBaker.Bake(OutlinePostprocessor.CollectTargets(root, warnings), new OutlineBakeSettings(),
+                warnings);
+            Assert.That(warnings, Is.Empty);
+        }
+
+        private static void AssertSameMatrix(Matrix4x4 actual, Matrix4x4 expected)
+        {
+            for (int element = 0; element < 16; element++)
+            {
+                Assert.That(actual[element], Is.EqualTo(expected[element]).Within(_matrixTolerance),
+                    $"element {element}");
+            }
         }
 
         private static void Reimport(string path, string userData)

@@ -16,7 +16,7 @@ namespace AngryKoala.Models
 
         public static string LastReport { get; internal set; } = string.Empty;
 
-        private const uint _version = 1; // Raise whenever the baked output changes; this re-imports every model.
+        private const uint _version = 2; // Raise whenever the baked output changes; this re-imports every model.
 
         public override uint GetVersion() => _version;
 
@@ -60,26 +60,27 @@ namespace AngryKoala.Models
             LastReport = report.ToString();
         }
 
-        private static List<OutlineBakeTarget> CollectTargets(GameObject root, List<string> warnings)
+        // One target per distinct mesh under root, in the space root stands in.
+        internal static List<OutlineBakeTarget> CollectTargets(GameObject root, List<string> warnings)
         {
             var targets = new List<OutlineBakeTarget>();
             var meshes = new HashSet<Mesh>();
 
             foreach (MeshFilter meshFilter in root.GetComponentsInChildren<MeshFilter>(true))
             {
-                CollectTarget(root, meshFilter.transform, meshFilter.sharedMesh, targets, meshes, warnings);
+                CollectTarget(meshFilter.transform, meshFilter.sharedMesh, targets, meshes, warnings);
             }
 
             foreach (SkinnedMeshRenderer skinnedRenderer in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                CollectTarget(root, skinnedRenderer.transform, skinnedRenderer.sharedMesh, targets, meshes, warnings);
+                CollectTarget(skinnedRenderer.transform, skinnedRenderer.sharedMesh, targets, meshes, warnings);
             }
 
             return targets;
         }
 
-        private static void CollectTarget(GameObject root, Transform meshTransform, Mesh mesh,
-            List<OutlineBakeTarget> targets, HashSet<Mesh> meshes, List<string> warnings)
+        private static void CollectTarget(Transform meshTransform, Mesh mesh, List<OutlineBakeTarget> targets,
+            HashSet<Mesh> meshes, List<string> warnings)
         {
             if (mesh == null)
             {
@@ -92,8 +93,9 @@ namespace AngryKoala.Models
                 return;
             }
 
-            Matrix4x4 meshToModel = root.transform.worldToLocalMatrix * meshTransform.localToWorldMatrix;
-            targets.Add(new OutlineBakeTarget(mesh, meshToModel));
+            // During import the root has no parent, so this keeps the root's own rotation and scale: a file with a
+            // single mesh puts those of the mesh node there, and the width has to be measured at the size shown.
+            targets.Add(new OutlineBakeTarget(mesh, meshTransform.localToWorldMatrix));
         }
     }
 }

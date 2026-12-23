@@ -116,7 +116,7 @@ namespace AngryKoala.Models.Tests
             }
         }
 
-        // What an object that stands at the root can come out as, after its matrix is divided by the root's.
+        // What a matrix that should be the identity comes out as when it is worked out from others.
         [Test]
         public void Bake_MatrixOffTheIdentityByRounding_BakesExactlyAsTheIdentity()
         {
@@ -258,6 +258,62 @@ namespace AngryKoala.Models.Tests
             Assert.That(GetSmallestScale(together), Is.LessThan(1f));
         }
 
+        [Test]
+        public void Bake_InsideOutBox_BakesTheSameAsTheOrdinaryBox()
+        {
+            Mesh ordinary = CreateBox(_boxSize, _boxCentre);
+            Mesh insideOut = CreateBox(_boxSize, _boxCentre);
+            TurnTrianglesRound(insideOut);
+
+            Bake(ordinary);
+            Bake(insideOut);
+
+            List<Vector4> expected = TestMeshes.GetOutlineData(ordinary);
+            List<Vector4> actual = TestMeshes.GetOutlineData(insideOut);
+            for (int vertex = 0; vertex < expected.Count; vertex++)
+            {
+                Assert.That(Vector4.Distance(actual[vertex], expected[vertex]), Is.LessThan(_valueTolerance),
+                    $"vertex {vertex}");
+            }
+        }
+
+        [Test]
+        public void Bake_OrdinaryAndInsideOutBox_GivesBothOutwardDirections()
+        {
+            Vector3 otherCentre = _boxCentre + Vector3.right * 3f;
+            Mesh ordinary = CreateBox(_boxSize, _boxCentre);
+            Mesh insideOut = CreateBox(_boxSize, otherCentre);
+            TurnTrianglesRound(insideOut);
+
+            Bake(new OutlineBakeTarget(ordinary, Matrix4x4.identity),
+                new OutlineBakeTarget(insideOut, Matrix4x4.identity));
+
+            AssertCornerDirections(ordinary, Matrix4x4.identity);
+            AssertCornerDirections(insideOut, Matrix4x4.identity, otherCentre);
+        }
+
+        // Half a side of a cube centred on the origin lies close to the boundary between two weld cells, so the
+        // rounding of a matrix is enough to put one position into either.
+        [TestCase(30f, 45f, 10f, 1.3f, -0.9f, 1.1f)]
+        [TestCase(20f, -35f, 50f, 2.7f, 3.1f, -2.9f)]
+        [TestCase(75f, 5f, -40f, -3.3f, 2.2f, 3.7f)]
+        [TestCase(-15f, 110f, 65f, 2.1f, -3.6f, -2.4f)]
+        public void Bake_CentredCubeCutIntoTwoMeshes_SharesTheDirectionsAtTheSeam(float angleX, float angleY,
+            float angleZ, float moveX, float moveY, float moveZ)
+        {
+            Matrix4x4 meshToModel = Matrix4x4.TRS(new Vector3(moveX, moveY, moveZ),
+                Quaternion.Euler(angleX, angleY, angleZ), Vector3.one);
+            Mesh first = Track(TestMeshes.CreateBoxFaces(Vector3.one, Vector3.zero, 0, _halfOfTheFaces,
+                Matrix4x4.identity));
+            Mesh second = Track(TestMeshes.CreateBoxFaces(Vector3.one, Vector3.zero, _halfOfTheFaces,
+                _halfOfTheFaces, meshToModel));
+
+            Bake(new OutlineBakeTarget(first, Matrix4x4.identity), new OutlineBakeTarget(second, meshToModel));
+
+            AssertCornerDirections(first, Matrix4x4.identity, Vector3.zero);
+            AssertCornerDirections(second, meshToModel, Vector3.zero);
+        }
+
         private Mesh CreateBox(Vector3 size, Vector3 centre)
         {
             return Track(TestMeshes.CreateBox(size, centre));
@@ -279,18 +335,39 @@ namespace AngryKoala.Models.Tests
             return OutlineBaker.Bake(targets, new OutlineBakeSettings(), _warnings);
         }
 
-        // The direction at a corner of a box is the average of its three faces.
+        private static void TurnTrianglesRound(Mesh mesh)
+        {
+            int[] triangles = mesh.triangles;
+            for (int index = 0; index < triangles.Length; index += 3)
+            {
+                (triangles[index + 1], triangles[index + 2]) = (triangles[index + 2], triangles[index + 1]);
+            }
+
+            mesh.triangles = triangles;
+        }
+
         private static Vector3 GetCornerDirection(Vector3 modelPosition)
         {
-            Vector3 offset = modelPosition - _boxCentre;
+            return GetCornerDirection(modelPosition, _boxCentre);
+        }
+
+        // The direction at a corner of a box is the average of its three faces.
+        private static Vector3 GetCornerDirection(Vector3 modelPosition, Vector3 boxCentre)
+        {
+            Vector3 offset = modelPosition - boxCentre;
             return new Vector3(Mathf.Sign(offset.x), Mathf.Sign(offset.y), Mathf.Sign(offset.z)).normalized;
         }
 
         private static void AssertCornerDirections(Mesh mesh, Matrix4x4 meshToModel)
         {
+            AssertCornerDirections(mesh, meshToModel, _boxCentre);
+        }
+
+        private static void AssertCornerDirections(Mesh mesh, Matrix4x4 meshToModel, Vector3 boxCentre)
+        {
             for (int vertex = 0; vertex < mesh.vertexCount; vertex++)
             {
-                Vector3 expected = GetCornerDirection(meshToModel.MultiplyPoint3x4(mesh.vertices[vertex]));
+                Vector3 expected = GetCornerDirection(meshToModel.MultiplyPoint3x4(mesh.vertices[vertex]), boxCentre);
                 Vector3 actual = TestMeshes.DecodeOutlineDirection(mesh, vertex, meshToModel);
 
                 Assert.That(Vector3.Angle(actual, expected), Is.LessThan(_angleTolerance), $"vertex {vertex}");

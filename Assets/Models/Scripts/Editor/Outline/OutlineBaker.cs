@@ -20,6 +20,10 @@ namespace AngryKoala.Models
 
         private const float _weldCellFraction = 1e-5f;
         private const float _smallestCellSize = 1e-9f;
+
+        // As a share of a weld cell. The same place reached through the matrices of two meshes differs by rounding
+        // and can fall into two cells; positions this close over a cell boundary are welded all the same.
+        private const float _weldToleranceCells = 0.05f;
         private const float _coneAngle = 35f;
         private const int _coneRayCount = 4;
         private const float _sideAxisAlignmentLimit = 0.9f;
@@ -87,22 +91,25 @@ namespace AngryKoala.Models
             }
 
             Vector3[] allPositions = positions.ToArray();
+            var pointTriangleList = new List<int>(triangles.Count);
             Bounds bounds = GeometryUtility.CalculateBounds(allPositions, Matrix4x4.identity);
             int[] points = WeldByPosition(allPositions, bounds, out int pointCount);
             var pointPositions = new Vector3[pointCount];
-            var vertexNormalSums = new Vector3[pointCount];
             foreach (MeshPart part in parts)
             {
                 for (int vertex = 0; vertex < part.Normals.Length; vertex++)
                 {
-                    int point = points[part.FirstVertex + vertex];
-                    pointPositions[point] = allPositions[part.FirstVertex + vertex];
-                    vertexNormalSums[point] += part.Normals[vertex];
+                    pointPositions[points[part.FirstVertex + vertex]] = allPositions[part.FirstVertex + vertex];
                 }
+
+                part.FirstPointTriangle = pointTriangleList.Count;
+                AddPointTriangles(triangles, part.FirstTriangleIndex, part.TriangleCount, points, pointTriangleList);
+                part.PointTriangleEnd = pointTriangleList.Count;
             }
 
-            int[] pointTriangles = BuildPointTriangles(triangles, points);
-            Vector3[] pointNormals = ComputePointNormals(pointPositions, pointTriangles, vertexNormalSums,
+            int[] pointTriangles = pointTriangleList.ToArray();
+            float[] windingSigns = ComputeWindingSigns(parts, points, pointPositions, pointTriangles);
+            Vector3[] pointNormals = ComputePointNormals(parts, windingSigns, pointPositions, pointTriangles,
                 out bool[] isReliable);
             float[] scales = ComputeWidthScales(pointPositions, pointNormals, isReliable, pointTriangles, bounds,
                 settings);
@@ -183,14 +190,15 @@ namespace AngryKoala.Models
             }
 
             int firstVertex = positions.Count;
+            int firstTriangleIndex = triangles.Count;
             positions.AddRange(meshPositions);
             foreach (int index in meshTriangles)
             {
                 triangles.Add(firstVertex + index);
             }
 
-            part = new MeshPart(mesh, firstVertex, normals, tangents, hasTangents, meshTriangles.Length / 3,
-                skippedSubMeshes);
+            part = new MeshPart(mesh, firstVertex, firstTriangleIndex, normals, tangents, hasTangents,
+                meshTriangles.Length / 3, skippedSubMeshes);
             return true;
         }
 
@@ -297,6 +305,7 @@ namespace AngryKoala.Models
         {
             float cellSize = Mathf.Max(bounds.size.magnitude * _weldCellFraction, _smallestCellSize);
             var cells = new Dictionary<Vector3Int, int>();
+            var pointOrigins = new List<Vector3>();
             var points = new int[positions.Length];
 
             for (int vertex = 0; vertex < positions.Length; vertex++)
@@ -309,15 +318,59 @@ namespace AngryKoala.Models
 
                 if (!cells.TryGetValue(cell, out int point))
                 {
-                    point = cells.Count;
+                    if (!TryFindNearbyPoint(position, cell, cellSize, cells, pointOrigins, out point))
+                    {
+                        point = pointOrigins.Count;
+                        pointOrigins.Add(position);
+                    }
+
+                    // Also when joined to a neighbour, so that all positions of one cell stay one point.
                     cells.Add(cell, point);
                 }
 
                 points[vertex] = point;
             }
 
-            pointCount = cells.Count;
+            pointCount = pointOrigins.Count;
             return points;
+        }
+
+        // The nearest point of a neighbouring cell that lies within the weld tolerance of position.
+        private static bool TryFindNearbyPoint(Vector3 position, Vector3Int cell, float cellSize,
+            Dictionary<Vector3Int, int> cells, List<Vector3> pointOrigins, out int point)
+        {
+            point = 0;
+            float tolerance = cellSize * _weldToleranceCells;
+            float nearest = tolerance * tolerance;
+            bool isFound = false;
+            var reach = new Vector3(tolerance, tolerance, tolerance);
+            Vector3 lowest = (position - reach) / cellSize;
+            Vector3 highest = (position + reach) / cellSize;
+
+            for (int cellX = Mathf.RoundToInt(lowest.x); cellX <= Mathf.RoundToInt(highest.x); cellX++)
+            {
+                for (int cellY = Mathf.RoundToInt(lowest.y); cellY <= Mathf.RoundToInt(highest.y); cellY++)
+                {
+                    for (int cellZ = Mathf.RoundToInt(lowest.z); cellZ <= Mathf.RoundToInt(highest.z); cellZ++)
+                    {
+                        var neighbour = new Vector3Int(cellX, cellY, cellZ);
+                        if (neighbour == cell || !cells.TryGetValue(neighbour, out int candidate))
+                        {
+                            continue;
+                        }
+
+                        float squaredDistance = (pointOrigins[candidate] - position).sqrMagnitude;
+                        if (squaredDistance <= nearest)
+                        {
+                            nearest = squaredDistance;
+                            point = candidate;
+                            isFound = true;
+                        }
+                    }
+                }
+            }
+
+            return isFound;
         }
 
         // The vertex indices of all sub meshes made of triangles; sub meshes of lines or points are left out.
@@ -340,10 +393,11 @@ namespace AngryKoala.Models
             return indices.ToArray();
         }
 
-        private static int[] BuildPointTriangles(List<int> triangles, int[] points)
+        // The triangles of one mesh by position; those with two corners at one position are left out.
+        private static void AddPointTriangles(List<int> triangles, int firstIndex, int triangleCount, int[] points,
+            List<int> result)
         {
-            var result = new List<int>(triangles.Count);
-            for (int index = 0; index < triangles.Count; index += 3)
+            for (int index = firstIndex; index < firstIndex + triangleCount * 3; index += 3)
             {
                 int first = points[triangles[index]];
                 int second = points[triangles[index + 1]];
@@ -356,21 +410,65 @@ namespace AngryKoala.Models
                     result.Add(third);
                 }
             }
-
-            return result.ToArray();
         }
 
-        // The normal of a position is the average of the normals of the triangles round it, each weighted by its
-        // angle at that position, so that hard edges, UV seams and uneven triangle sizes do not tilt it. Where the
-        // triangles face against each other (both sides of a sheet) the average says nothing: the position is then
-        // marked as not reliable and its normal left at zero.
-        private static Vector3[] ComputePointNormals(Vector3[] pointPositions, int[] pointTriangles,
-            Vector3[] vertexNormalSums, out bool[] isReliable)
+        // -1 for a mesh that is inside out: most of its positions have triangles that face against its vertex
+        // normals. Each mesh is judged by its own triangles and normals, so that one such mesh among ordinary ones
+        // is turned round as well.
+        private static float[] ComputeWindingSigns(List<MeshPart> parts, int[] points, Vector3[] pointPositions,
+            int[] pointTriangles)
         {
-            var result = new Vector3[pointPositions.Length];
+            var signs = new float[parts.Count];
+            var faceNormalSums = new Vector3[pointPositions.Length];
+            var vertexNormalSums = new Vector3[pointPositions.Length];
             var totalWeights = new float[pointPositions.Length];
+            var partPoints = new HashSet<int>();
 
-            for (int index = 0; index < pointTriangles.Length; index += 3)
+            for (int partIndex = 0; partIndex < parts.Count; partIndex++)
+            {
+                MeshPart part = parts[partIndex];
+                partPoints.Clear();
+
+                for (int vertex = 0; vertex < part.Normals.Length; vertex++)
+                {
+                    int point = points[part.FirstVertex + vertex];
+                    if (partPoints.Add(point))
+                    {
+                        faceNormalSums[point] = Vector3.zero;
+                        vertexNormalSums[point] = Vector3.zero;
+                    }
+
+                    vertexNormalSums[point] += part.Normals[vertex];
+                }
+
+                AccumulateFaceNormals(part, 1f, pointPositions, pointTriangles, faceNormalSums, totalWeights);
+
+                int agreeing = 0;
+                int opposing = 0;
+                foreach (int point in partPoints)
+                {
+                    float agreement = Vector3.Dot(faceNormalSums[point], vertexNormalSums[point]);
+                    if (agreement > 0f)
+                    {
+                        agreeing++;
+                    }
+                    else if (agreement < 0f)
+                    {
+                        opposing++;
+                    }
+                }
+
+                signs[partIndex] = opposing > agreeing ? -1f : 1f;
+            }
+
+            return signs;
+        }
+
+        // Adds the normals of the triangles of one mesh, times sign, to their positions.
+        private static void AccumulateFaceNormals(MeshPart part, float sign, Vector3[] pointPositions,
+            int[] pointTriangles, Vector3[] normalSums, float[] totalWeights)
+        {
+            for (int index = part.FirstPointTriangle; index < part.PointTriangleEnd; index += 3)
             {
                 int first = pointTriangles[index];
                 int second = pointTriangles[index + 1];
@@ -387,38 +485,40 @@ namespace AngryKoala.Models
                 }
 
                 faceNormal /= Mathf.Sqrt(squaredArea);
+                faceNormal *= sign;
                 float firstAngle = Vector3.Angle(secondCorner - firstCorner, thirdCorner - firstCorner);
                 float secondAngle = Vector3.Angle(thirdCorner - secondCorner, firstCorner - secondCorner);
                 float thirdAngle = Vector3.Angle(firstCorner - thirdCorner, secondCorner - thirdCorner);
 
-                result[first] += faceNormal * firstAngle;
-                result[second] += faceNormal * secondAngle;
-                result[third] += faceNormal * thirdAngle;
+                normalSums[first] += faceNormal * firstAngle;
+                normalSums[second] += faceNormal * secondAngle;
+                normalSums[third] += faceNormal * thirdAngle;
                 totalWeights[first] += firstAngle;
                 totalWeights[second] += secondAngle;
                 totalWeights[third] += thirdAngle;
             }
+        }
 
-            int agreeing = 0;
-            int opposing = 0;
-            for (int point = 0; point < result.Length; point++)
+        // The normal of a position is the average of the normals of the triangles round it, each weighted by its
+        // angle at that position, so that hard edges, UV seams and uneven triangle sizes do not tilt it. Where the
+        // triangles face against each other (both sides of a sheet) the average says nothing: the position is then
+        // marked as not reliable and its normal left at zero.
+        private static Vector3[] ComputePointNormals(List<MeshPart> parts, float[] windingSigns,
+            Vector3[] pointPositions, int[] pointTriangles, out bool[] isReliable)
+        {
+            var result = new Vector3[pointPositions.Length];
+            var totalWeights = new float[pointPositions.Length];
+
+            for (int partIndex = 0; partIndex < parts.Count; partIndex++)
             {
-                float agreement = Vector3.Dot(result[point], vertexNormalSums[point]);
-                if (agreement > 0f)
-                {
-                    agreeing++;
-                }
-                else if (agreement < 0f)
-                {
-                    opposing++;
-                }
+                AccumulateFaceNormals(parts[partIndex], windingSigns[partIndex], pointPositions, pointTriangles,
+                    result, totalWeights);
             }
 
-            float sign = opposing > agreeing ? -1f : 1f;
             isReliable = new bool[result.Length];
             for (int point = 0; point < result.Length; point++)
             {
-                Vector3 normal = result[point] * sign;
+                Vector3 normal = result[point];
                 float length = normal.magnitude;
                 isReliable[point] = totalWeights[point] > 0f
                                     && length >= totalWeights[point] * _smallestNormalAgreement;
@@ -571,17 +671,21 @@ namespace AngryKoala.Models
         {
             public Mesh Mesh { get; }
             public int FirstVertex { get; }
+            public int FirstTriangleIndex { get; }
+            public int FirstPointTriangle { get; set; }
+            public int PointTriangleEnd { get; set; }
             public Vector3[] Normals { get; }
             public Vector4[] Tangents { get; }
             public bool HasTangents { get; }
             public int TriangleCount { get; }
             public int SkippedSubMeshes { get; }
 
-            public MeshPart(Mesh mesh, int firstVertex, Vector3[] normals, Vector4[] tangents, bool hasTangents,
-                int triangleCount, int skippedSubMeshes)
+            public MeshPart(Mesh mesh, int firstVertex, int firstTriangleIndex, Vector3[] normals, Vector4[] tangents,
+                bool hasTangents, int triangleCount, int skippedSubMeshes)
             {
                 Mesh = mesh;
                 FirstVertex = firstVertex;
+                FirstTriangleIndex = firstTriangleIndex;
                 Normals = normals;
                 Tangents = tangents;
                 HasTangents = hasTangents;
