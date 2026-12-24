@@ -24,15 +24,11 @@ namespace AngryKoala.Models
         }
 
         /// <summary>
-        /// Puts what the avatar is into the report. The importer has to be the one of the model as imported.
+        /// Puts what the avatar is into the report. The human bones are counted on the avatar: the importer holds
+        /// the mapping only while it is in memory from an import.
         /// </summary>
-        public static void Describe(string modelPath, ModelImporter importer, ModelSetupReport report)
+        public static void Describe(string modelPath, ModelSetupReport report)
         {
-            if (importer == null)
-            {
-                throw new ArgumentNullException(nameof(importer));
-            }
-
             if (report == null)
             {
                 throw new ArgumentNullException(nameof(report));
@@ -42,7 +38,7 @@ namespace AngryKoala.Models
             report.HasAvatar = avatar != null;
             report.IsAvatarValid = avatar != null && avatar.isValid;
             report.IsAvatarHuman = avatar != null && avatar.isHuman;
-            report.HumanBoneCount = avatar != null ? importer.humanDescription.human.Length : 0;
+            report.HumanBoneCount = avatar != null ? avatar.humanDescription.human.Length : 0;
 
             if (avatar == null)
             {

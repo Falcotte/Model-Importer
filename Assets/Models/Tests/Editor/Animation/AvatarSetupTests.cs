@@ -28,10 +28,10 @@ namespace AngryKoala.Models.Tests
         public void Describe_Character_ReportsAValidHumanAvatar()
         {
             string path = _testAssets.Copy("Figure.fbx");
-            ModelImporter importer = SetUpModel(path, ModelKind.Character);
+            SetUpModel(path, ModelKind.Character);
             var report = new ModelSetupReport();
 
-            AvatarSetup.Describe(path, importer, report);
+            AvatarSetup.Describe(path, report);
 
             Assert.That(report.HasAvatar, Is.True);
             Assert.That(report.IsAvatarValid, Is.True);
@@ -42,13 +42,26 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void Describe_CharacterInALaterSession_StillCountsItsHumanBones()
+        {
+            string path = _testAssets.Copy("Figure.fbx");
+            SetUpModel(path, ModelKind.Character);
+            TestCharacter.ForgetBoneMapping(path);
+            var report = new ModelSetupReport();
+
+            AvatarSetup.Describe(path, report);
+
+            Assert.That(report.HumanBoneCount, Is.GreaterThanOrEqualTo(_requiredHumanBoneCount));
+        }
+
+        [Test]
         public void Describe_Prop_ReportsNone()
         {
             string path = _testAssets.Copy("Crate.fbx");
-            ModelImporter importer = SetUpModel(path, ModelKind.Prop);
+            SetUpModel(path, ModelKind.Prop);
             var report = new ModelSetupReport();
 
-            AvatarSetup.Describe(path, importer, report);
+            AvatarSetup.Describe(path, report);
 
             Assert.That(AvatarSetup.LoadAvatar(path), Is.Null);
             Assert.That(report.HasAvatar, Is.False);
@@ -56,14 +69,13 @@ namespace AngryKoala.Models.Tests
             Assert.That(report.Lines, Is.EqualTo(new[] { "avatar: none" }));
         }
 
-        private static ModelImporter SetUpModel(string path, ModelKind kind)
+        private static void SetUpModel(string path, ModelKind kind)
         {
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             var options = new ModelSetupOptions { Kind = kind, Look = ModelLook.Lit };
             ModelImportSettings.Apply(importer, options,
                 ModelMeasurement.Measure(AssetDatabase.LoadAssetAtPath<GameObject>(path)), new ModelSetupReport());
             importer.SaveAndReimport();
-            return (ModelImporter)AssetImporter.GetAtPath(path);
         }
     }
 }

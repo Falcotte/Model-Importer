@@ -166,7 +166,7 @@ namespace AngryKoala.Models
             modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             ModelMeasurement.Result measured = ModelMeasurement.Measure(modelAsset);
             DescribeModel(modelPath, importer, measured, report);
-            AvatarSetup.Describe(modelPath, importer, report);
+            AvatarSetup.Describe(modelPath, report);
 
             // Before anything is written, so that a model that cannot be a character leaves the prefab as it was.
             if (options.Kind == ModelKind.Character

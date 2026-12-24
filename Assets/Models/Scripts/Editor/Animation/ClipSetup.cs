@@ -71,8 +71,7 @@ namespace AngryKoala.Models
             report.Add($"clip model: {clipModelPath}, globalScale {Format(importer.globalScale)}, {avatarOrigin}");
 
             // A file with a copied avatar holds none of its own, so the source is described.
-            AvatarSetup.Describe(copiesAvatar ? avatarModelPath : clipModelPath,
-                copiesAvatar ? avatarImporter : importer, report);
+            AvatarSetup.Describe(copiesAvatar ? avatarModelPath : clipModelPath, report);
 
             if (!report.IsAvatarValid || !report.IsAvatarHuman)
             {
@@ -207,6 +206,7 @@ namespace AngryKoala.Models
                 }
 
                 importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                ModelImportSettings.ClearBoneMapping(importer);
             }
 
             importer.SaveAndReimport();

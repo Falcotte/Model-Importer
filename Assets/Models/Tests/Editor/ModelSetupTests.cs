@@ -214,6 +214,36 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void SetUp_CharacterWithAStoredSkeletonThatNoLongerFits_BuildsTheAvatarFromTheFileAgain()
+        {
+            string path = _testAssets.Copy("Figure.fbx");
+            SetUpDone(path, "kind=character;look=lit");
+            float fromFile = TestCharacter.GetAvatarBoneHeight(path, TestCharacter.LowerLegBone);
+
+            // As under a regenerated file: the skeleton that Unity stored is that of another model.
+            TestCharacter.MoveStoredBone(path, TestCharacter.LowerLegBone, TestCharacter.StaleBoneFactor);
+            Assert.That(TestCharacter.GetAvatarBoneHeight(path, TestCharacter.LowerLegBone),
+                Is.EqualTo(fromFile * TestCharacter.StaleBoneFactor).Within(_tolerance));
+
+            SetUpDone(path, "kind=character;look=lit");
+
+            Assert.That(TestCharacter.GetAvatarBoneHeight(path, TestCharacter.LowerLegBone),
+                Is.EqualTo(fromFile).Within(_tolerance));
+        }
+
+        [Test]
+        public void SetUp_CharacterSetUpAgain_KeepsTheBoneMappingOutOfTheMeta()
+        {
+            string path = _testAssets.Copy("Figure.fbx");
+            SetUpDone(path, "kind=character;look=lit");
+
+            ModelSetupReport report = SetUpDone(path, "kind=character;look=lit");
+
+            Assert.That(report.HumanBoneCount, Is.GreaterThan(0));
+            Assert.That(File.ReadAllText($"{path}.meta"), Does.Not.Contain("boneName:"));
+        }
+
+        [Test]
         public void SetUp_CharacterWithoutAHumanSkeleton_FailsOnTheAvatar()
         {
             string path = _testAssets.Copy("Crate.fbx");

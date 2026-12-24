@@ -165,6 +165,52 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void Run_OwnAvatarWithAStoredSkeletonThatNoLongerFits_BuildsItFromTheFileAgain()
+        {
+            Run(null, null, null);
+            float fromFile = TestCharacter.GetAvatarBoneHeight(_clipsPath, TestCharacter.LowerLegBone);
+
+            // As under a regenerated clips file: the skeleton that Unity stored is that of another model.
+            TestCharacter.MoveStoredBone(_clipsPath, TestCharacter.LowerLegBone, TestCharacter.StaleBoneFactor);
+            Assert.That(TestCharacter.GetAvatarBoneHeight(_clipsPath, TestCharacter.LowerLegBone),
+                Is.EqualTo(fromFile * TestCharacter.StaleBoneFactor).Within(_tolerance));
+            _report = new ModelSetupReport();
+
+            Run(null, null, null);
+
+            AssertDone();
+            Assert.That(TestCharacter.GetAvatarBoneHeight(_clipsPath, TestCharacter.LowerLegBone),
+                Is.EqualTo(fromFile).Within(_tolerance));
+            Assert.That(_report.Clips.All(clip => clip.IsHumanMotion), Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Run_CopiedAvatarWithAStoredSkeletonThatNoLongerFits_TakesTheModelsAgain(bool inALaterSession)
+        {
+            TestCharacter.SetUp(_figurePath);
+            Run(_figurePath, null, null);
+            float fromModel = TestCharacter.GetStoredBoneHeight(_clipsPath, TestCharacter.LowerLegBone);
+            TestCharacter.MoveStoredBone(_clipsPath, TestCharacter.LowerLegBone, TestCharacter.StaleBoneFactor);
+            Assert.That(TestCharacter.GetStoredBoneHeight(_clipsPath, TestCharacter.LowerLegBone),
+                Is.EqualTo(fromModel * TestCharacter.StaleBoneFactor).Within(_tolerance));
+            if (inALaterSession)
+            {
+                TestCharacter.ForgetBoneMapping(_figurePath);
+            }
+
+            _report = new ModelSetupReport();
+
+            Run(_figurePath, null, null);
+
+            AssertDone();
+            Assert.That(TestCharacter.GetStoredBoneHeight(_clipsPath, TestCharacter.LowerLegBone),
+                Is.EqualTo(fromModel).Within(_tolerance));
+            Assert.That(_report.HumanBoneCount, Is.GreaterThan(0));
+            Assert.That(_report.Clips.All(clip => clip.IsHumanMotion), Is.True);
+        }
+
+        [Test]
         public void Run_OwnAvatarAfterACopiedOne_MakesItsOwnAtTheSameScale()
         {
             TestCharacter.SetUp(_figurePath, size: 1.5f);

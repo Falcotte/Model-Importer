@@ -57,6 +57,7 @@ namespace AngryKoala.Models
                 case ModelKind.Character:
                     importer.animationType = ModelImporterAnimationType.Human;
                     importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                    ClearBoneMapping(importer);
                     break;
                 default:
                     importer.animationType = ModelImporterAnimationType.None;
@@ -82,6 +83,25 @@ namespace AngryKoala.Models
             importer.importCameras = false;
             importer.importLights = false;
             importer.importVisibility = false;
+        }
+
+        /// <summary>
+        /// Empties the bone mapping and the skeleton of a file that makes its own avatar, so that the next import
+        /// works them out from the file. Unity stores both once the settings are saved a second time, and from then
+        /// on builds the avatar from that copy, also under a regenerated file with another skeleton.
+        /// </summary>
+        public static void ClearBoneMapping(ModelImporter importer)
+        {
+            if (importer == null)
+            {
+                throw new ArgumentNullException(nameof(importer));
+            }
+
+            HumanDescription description = importer.humanDescription;
+            description.human = Array.Empty<HumanBone>();
+            description.skeleton = Array.Empty<SkeletonBone>();
+            importer.humanDescription = description;
+            importer.autoGenerateAvatarMappingIfUnspecified = true;
         }
 
         private static float GetMeasure(Vector3 size, SizeAxis sizeAxis)
