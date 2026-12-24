@@ -466,6 +466,177 @@ namespace AngryKoala.Models.Tests
                 out _), Is.False);
         }
 
+        [Test]
+        public void Run_FromAndTo_KeepsThatPartOfTheTake()
+        {
+            ModelImporterClipAnimation take = GetTake("walk");
+            float from = take.firstFrame + 5f;
+            float to = take.lastFrame - 10f;
+            var options = new ClipOptions();
+            options.SetFrames("walk", from, to);
+            options.SetSpeed("walk", 1.5f);
+
+            Run(null, options, null);
+
+            AssertDone();
+            AssertFrames("walk", from, to);
+            ClipReport walk = _report.Clips.Single(clip => clip.Name == "walk");
+            Assert.That(walk.Length, Is.EqualTo((to - from) / walk.FrameRate).Within(_lengthTolerance));
+            Assert.That(walk.FirstFrame, Is.EqualTo(from));
+            Assert.That(walk.LastFrame, Is.EqualTo(to));
+            Assert.That(walk.Speed, Is.EqualTo(1.5f));
+            Assert.That(_report.Lines, Has.Some.StartsWith("clip 'walk': ").And.EndsWith(
+                $"flags none, frames {from} to {to} of the take's {take.firstFrame} to {take.lastFrame}, speed 1.5"));
+            ModelImporterClipAnimation idleTake = GetTake("idle");
+            ClipReport idle = _report.Clips.Single(clip => clip.Name == "idle");
+            Assert.That(idle.FirstFrame, Is.EqualTo(idleTake.firstFrame));
+            Assert.That(idle.LastFrame, Is.EqualTo(idleTake.lastFrame));
+            Assert.That(idle.Speed, Is.Null);
+            Assert.That(_report.Lines, Has.Some.StartsWith("clip 'idle': ")
+                .And.EndsWith($"flags none, frames {idleTake.firstFrame} to {idleTake.lastFrame}"));
+            Assert.That(LoadController(_clipsPath).layers[0].stateMachine.states
+                .Single(child => child.state.name == "walk").state.speed, Is.EqualTo(1.5f));
+        }
+
+        [Test]
+        public void Run_WithoutTheFramesOfTheLastRun_PutsTheTakesOwnBack()
+        {
+            ModelImporterClipAnimation take = GetTake("walk");
+            var options = new ClipOptions();
+            options.SetFrames("walk", take.firstFrame + 5f, take.lastFrame - 10f);
+            Run(null, options, null);
+            _report = new ModelSetupReport();
+
+            Run(null, null, null);
+
+            AssertDone();
+            AssertFrames("walk", take.firstFrame, take.lastFrame);
+            Assert.That(_report.Clips.Single(clip => clip.Name == "walk").Length,
+                Is.EqualTo(1f).Within(_lengthTolerance));
+        }
+
+        [Test]
+        public void Run_OneBoundOfTheLastRunLeftOut_PutsOnlyThatOneBack()
+        {
+            ModelImporterClipAnimation take = GetTake("walk");
+            var options = new ClipOptions();
+            options.SetFrames("walk", take.firstFrame + 5f, take.lastFrame - 10f);
+            Run(null, options, null);
+            options.SetFrames("walk", null, take.lastFrame - 10f);
+            _report = new ModelSetupReport();
+
+            Run(null, options, null);
+
+            AssertDone();
+            AssertFrames("walk", take.firstFrame, take.lastFrame - 10f);
+        }
+
+        [Test]
+        public void Run_NoFrames_KeepsTheRangesSetByHand()
+        {
+            ModelImporter importer = GetImporter(_clipsPath);
+            ModelImporterClipAnimation first = GetTake("walk");
+            ModelImporterClipAnimation second = GetTake("walk");
+            float start = first.firstFrame;
+            float end = first.lastFrame;
+            first.firstFrame = start + 2f;
+            first.lastFrame = start + 12f;
+            second.name = "walkEnd";
+            second.firstFrame = start + 12f;
+            second.lastFrame = end - 2f;
+            importer.clipAnimations = new[] { GetTake("idle"), first, second };
+            importer.SaveAndReimport();
+            var options = new ClipOptions();
+            options.Set("walk", ClipFlags.Loop);
+
+            Run(null, options, null);
+            _report = new ModelSetupReport();
+            Run(null, null, null);
+
+            AssertDone();
+            AssertFrames("walk", start + 2f, start + 12f);
+            AssertFrames("walkEnd", start + 12f, end - 2f);
+        }
+
+        [Test]
+        public void Run_StoredTextThatCannotBeRead_KeepsTheRangeSetByHand()
+        {
+            ModelImporter importer = GetImporter(_clipsPath);
+            ModelImporterClipAnimation walk = GetTake("walk");
+            float from = walk.firstFrame + 2f;
+            float to = walk.lastFrame - 2f;
+            walk.firstFrame = from;
+            walk.lastFrame = to;
+            importer.clipAnimations = new[] { GetTake("idle"), walk };
+            importer.userData = ImporterUserData.Set(importer.userData, ClipSetup.OptionsUserDataKey, "walk=from:x");
+            EditorUtility.SetDirty(importer);
+            importer.SaveAndReimport();
+
+            Run(null, null, null);
+
+            AssertDone();
+            AssertFrames("walk", from, to);
+        }
+
+        [TestCase(0f, 100f)]
+        [TestCase(100f, null)]
+        [TestCase(null, 100f)]
+        public void Run_FramesOutsideTheTake_FailsAndKeepsTheClipSettings(float? fromOffset, float? toOffset)
+        {
+            ModelImporterClipAnimation take = GetTake("walk");
+            var options = new ClipOptions();
+            options.SetFrames("walk", take.firstFrame + 5f, take.lastFrame - 10f);
+            Run(null, options, null);
+            string settings = DescribeImporter(_clipsPath);
+            string userData = GetImporter(_clipsPath).userData;
+            options.SetFrames("walk", take.firstFrame + fromOffset, take.firstFrame + toOffset);
+            options.Set("walk", ClipFlags.Loop);
+            options.SetFrames("idle", 2f, 20f);
+            _report = new ModelSetupReport();
+
+            Run(null, options, null);
+
+            Assert.That(_report.Failure, Does.Contain("'walk'")
+                .And.Contain($"its take has frames {take.firstFrame} to {take.lastFrame}")
+                .And.Contain("stay changed"));
+            Assert.That(_report.Clips, Is.Empty);
+            Assert.That(DescribeImporter(_clipsPath), Is.EqualTo(settings));
+            Assert.That(GetImporter(_clipsPath).userData, Is.EqualTo(userData));
+        }
+
+        [Test]
+        public void Run_FramesForATakeThatIsGone_WarnsAndKeepsThem()
+        {
+            ModelImporter importer = GetImporter(_clipsPath);
+            ModelImporterClipAnimation gone = importer.defaultClipAnimations[0];
+            gone.name = "gone";
+            gone.takeName = "gone";
+            importer.clipAnimations = importer.defaultClipAnimations.Append(gone).ToArray();
+            importer.SaveAndReimport();
+            var options = new ClipOptions();
+            options.SetFrames("gone", 2f, 10f);
+
+            Run(null, options, null);
+
+            AssertDone();
+            Assert.That(_report.Warnings, Has.Some.Contains("no take 'gone'"));
+            Assert.That(GetImporter(_clipsPath).clipAnimations.Single(entry => entry.name == "gone").lastFrame,
+                Is.EqualTo(gone.lastFrame));
+        }
+
+        private ModelImporterClipAnimation GetTake(string clipName)
+        {
+            return GetImporter(_clipsPath).defaultClipAnimations.Single(entry => entry.name == clipName);
+        }
+
+        private void AssertFrames(string clipName, float firstFrame, float lastFrame)
+        {
+            ModelImporterClipAnimation clipAnimation =
+                GetImporter(_clipsPath).clipAnimations.Single(entry => entry.name == clipName);
+            Assert.That(clipAnimation.firstFrame, Is.EqualTo(firstFrame).Within(_tolerance), "firstFrame");
+            Assert.That(clipAnimation.lastFrame, Is.EqualTo(lastFrame).Within(_tolerance), "lastFrame");
+        }
+
         private void Run(string avatarModelPath, ClipOptions options, string prefabPath)
         {
             ClipSetup.Run(_clipsPath, avatarModelPath, options, prefabPath, _report);

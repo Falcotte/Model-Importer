@@ -10,7 +10,8 @@ namespace AngryKoala.Models
     /// <summary>
     /// The controller of a clips file: one state per clip, named after it, and no transitions. A controller that
     /// exists is kept, with only the missing states added and the motions of the matching ones set. A matching
-    /// state that holds something other than a clip, or a clip of another file, keeps it.
+    /// state that holds something other than a clip, or a clip of another file, keeps it. A state gets a speed only
+    /// when the clip options give one.
     /// </summary>
     internal static class ClipControllerBuilder
     {
@@ -62,7 +63,7 @@ namespace AngryKoala.Models
         /// Returns null after <see cref="ModelSetupReport.Fail"/>.
         /// </summary>
         public static AnimatorController Build(string controllerPath, IReadOnlyList<AnimationClip> clips,
-            ModelSetupReport report)
+            ModelSetupReport report, ClipOptions options = null)
         {
             if (controllerPath == null)
             {
@@ -132,6 +133,12 @@ namespace AngryKoala.Models
                     if (state.motion != clip)
                     {
                         state.motion = clip;
+                        EditorUtility.SetDirty(state);
+                    }
+
+                    if (options != null && options.TryGetSpeed(clip.name, out float speed))
+                    {
+                        state.speed = speed;
                         EditorUtility.SetDirty(state);
                     }
                 }

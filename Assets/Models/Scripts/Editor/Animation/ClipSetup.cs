@@ -21,6 +21,9 @@ namespace AngryKoala.Models
         private const string _previewClipPrefix = "__preview__";
         private const string _numberFormat = "0.###";
 
+        // An imported take can be slightly off the whole frame that the report shows for it.
+        private const float _frameTolerance = 0.001f;
+
         private static readonly char[] _userDataBrackets = { '[', ']' };
 
         /// <summary>
@@ -85,14 +88,14 @@ namespace AngryKoala.Models
                 return;
             }
 
-            DescribeClips(clips, options, report);
+            DescribeClips(clipModelPath, clips, options, report);
 
             if (!CheckHumanMotion(clipModelPath, clips, report))
             {
                 return;
             }
 
-            AnimatorController controller = ClipControllerBuilder.Build(controllerPath, clips, report);
+            AnimatorController controller = ClipControllerBuilder.Build(controllerPath, clips, report, options);
             if (controller == null)
             {
                 return;
@@ -223,6 +226,13 @@ namespace AngryKoala.Models
                 return false;
             }
 
+            // Read before this run stores its own.
+            ClipOptions previousOptions = LoadStoredOptions(importer);
+            if (!TryApplyFrames(importer, clipModelPath, clipAnimations, options, previousOptions, report))
+            {
+                return false;
+            }
+
             foreach (ModelImporterClipAnimation clipAnimation in clipAnimations)
             {
                 options.TryGetFlags(clipAnimation.name, out ClipFlags flags);
@@ -259,6 +269,82 @@ namespace AngryKoala.Models
             }
 
             return true;
+        }
+
+        // No text, or one that cannot be read, gave nothing.
+        private static ClipOptions LoadStoredOptions(ModelImporter importer)
+        {
+            return ImporterUserData.TryGet(importer.userData, OptionsUserDataKey, out string text)
+                   && ClipOptions.TryParse(text, out ClipOptions options, out _)
+                ? options
+                : new ClipOptions();
+        }
+
+        // Changes the clip animations only when every range that was asked for fits its take. A bound that the
+        // previous run gave and this one does not goes back to the take's own; any other is left as it is.
+        private static bool TryApplyFrames(ModelImporter importer, string clipModelPath,
+            IReadOnlyList<ModelImporterClipAnimation> clipAnimations, ClipOptions options, ClipOptions previousOptions,
+            ModelSetupReport report)
+        {
+            Dictionary<string, ModelImporterClipAnimation> takes = GetTakes(importer);
+            var ranges = new List<(ModelImporterClipAnimation ClipAnimation, float FirstFrame, float LastFrame)>();
+
+            foreach (ModelImporterClipAnimation clipAnimation in clipAnimations)
+            {
+                string clipName = clipAnimation.name;
+                bool givesFirst = options.TryGetFirstFrame(clipName, out float givenFirst);
+                bool givesLast = options.TryGetLastFrame(clipName, out float givenLast);
+                bool restoresFirst = !givesFirst && previousOptions.TryGetFirstFrame(clipName, out _);
+                bool restoresLast = !givesLast && previousOptions.TryGetLastFrame(clipName, out _);
+                if (!givesFirst && !givesLast && !restoresFirst && !restoresLast)
+                {
+                    continue;
+                }
+
+                if (!takes.TryGetValue(clipAnimation.takeName, out ModelImporterClipAnimation take))
+                {
+                    report.Warn($"the frames of the clip '{clipName}' are left as they are: '{clipModelPath}' has " +
+                                $"no take '{clipAnimation.takeName}' to check them against");
+                    continue;
+                }
+
+                float firstFrame = givesFirst ? givenFirst : restoresFirst ? take.firstFrame : clipAnimation.firstFrame;
+                float lastFrame = givesLast ? givenLast : restoresLast ? take.lastFrame : clipAnimation.lastFrame;
+
+                if ((givesFirst || givesLast)
+                    && (firstFrame >= lastFrame || firstFrame < take.firstFrame - _frameTolerance
+                                                || lastFrame > take.lastFrame + _frameTolerance))
+                {
+                    report.Fail($"the clip '{clipName}' cannot keep frames {Format(firstFrame)} to " +
+                                $"{Format(lastFrame)}: its take has frames {Format(take.firstFrame)} to " +
+                                $"{Format(take.lastFrame)}, and the first frame has to be below the last; the clip " +
+                                "settings and the stored clip options are unchanged, the rig settings of " +
+                                $"'{clipModelPath}' were changed and stay changed");
+                    return false;
+                }
+
+                ranges.Add((clipAnimation, firstFrame, lastFrame));
+            }
+
+            foreach (var (clipAnimation, firstFrame, lastFrame) in ranges)
+            {
+                clipAnimation.firstFrame = firstFrame;
+                clipAnimation.lastFrame = lastFrame;
+            }
+
+            return true;
+        }
+
+        // The importer's default entry of each take, which has the take's own range.
+        private static Dictionary<string, ModelImporterClipAnimation> GetTakes(ModelImporter importer)
+        {
+            var takes = new Dictionary<string, ModelImporterClipAnimation>(StringComparer.Ordinal);
+            foreach (ModelImporterClipAnimation take in importer.defaultClipAnimations)
+            {
+                takes[take.takeName] = take;
+            }
+
+            return takes;
         }
 
         // So that the window can offer them again for this file.
@@ -310,19 +396,30 @@ namespace AngryKoala.Models
             clipAnimation.keepOriginalPositionXZ = (flags & ClipFlags.Centred) == 0;
         }
 
-        private static void DescribeClips(IReadOnlyList<AnimationClip> clips, ClipOptions options,
-            ModelSetupReport report)
+        private static void DescribeClips(string clipModelPath, IReadOnlyList<AnimationClip> clips,
+            ClipOptions options, ModelSetupReport report)
         {
+            var importer = (ModelImporter)AssetImporter.GetAtPath(clipModelPath);
+            Dictionary<string, ModelImporterClipAnimation> takes = GetTakes(importer);
+            var clipAnimations = new Dictionary<string, ModelImporterClipAnimation>(StringComparer.Ordinal);
+            foreach (ModelImporterClipAnimation clipAnimation in importer.clipAnimations)
+            {
+                clipAnimations[clipAnimation.name] = clipAnimation;
+            }
+
             foreach (AnimationClip clip in clips)
             {
                 options.TryGetFlags(clip.name, out ClipFlags flags);
                 string flagsText = ClipOptions.GetFlagsText(flags);
+                float? speed = options.TryGetSpeed(clip.name, out float askedSpeed) ? askedSpeed : null;
+                ModelImporterClipAnimation clipAnimation = clipAnimations[clip.name];
 
                 report.AddClip(new ClipReport(clip.name, clip.length, clip.frameRate, clip.isHumanMotion,
-                    clip.isLooping, flags));
+                    clip.isLooping, flags, clipAnimation.firstFrame, clipAnimation.lastFrame, speed));
                 report.Add($"clip '{clip.name}': {Format(clip.length)} s at {Format(clip.frameRate)} fps, human " +
                            $"motion {clip.isHumanMotion}, loop {clip.isLooping}, flags " +
-                           $"{(flagsText.Length == 0 ? "none" : flagsText)}");
+                           $"{(flagsText.Length == 0 ? "none" : flagsText)}, {DescribeFrames(clipAnimation, takes)}" +
+                           $"{(speed.HasValue ? $", speed {Format(speed.Value)}" : string.Empty)}");
 
                 if (!clip.isHumanMotion)
                 {
@@ -330,6 +427,21 @@ namespace AngryKoala.Models
                                 "characters");
                 }
             }
+        }
+
+        // The take's range is named only when the clip keeps less of it.
+        private static string DescribeFrames(ModelImporterClipAnimation clipAnimation,
+            IReadOnlyDictionary<string, ModelImporterClipAnimation> takes)
+        {
+            string frames = $"frames {Format(clipAnimation.firstFrame)} to {Format(clipAnimation.lastFrame)}";
+            if (!takes.TryGetValue(clipAnimation.takeName, out ModelImporterClipAnimation take)
+                || (clipAnimation.firstFrame <= take.firstFrame + _frameTolerance
+                    && clipAnimation.lastFrame >= take.lastFrame - _frameTolerance))
+            {
+                return frames;
+            }
+
+            return $"{frames} of the take's {Format(take.firstFrame)} to {Format(take.lastFrame)}";
         }
 
         private static Dictionary<string, AnimationClip> LoadClips(string clipModelPath)

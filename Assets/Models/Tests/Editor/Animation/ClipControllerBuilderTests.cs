@@ -169,6 +169,61 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void Build_SpeedInTheOptions_SetsItOnTheStatesOfThatClip()
+        {
+            List<AnimationClip> clips = CreateClips("idle", "turn.left");
+            var options = new ClipOptions();
+            options.SetSpeed("turn.left", 1.5f);
+
+            ClipControllerBuilder.Build(_controllerPath, clips, _report, options);
+
+            AssetDatabase.ImportAsset(_controllerPath, ImportAssetOptions.ForceUpdate);
+            Assert.That(FindState(LoadStateMachine(), "turn_left").speed, Is.EqualTo(1.5f));
+            Assert.That(FindState(LoadStateMachine(), "idle").speed, Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void Build_NoSpeedInTheOptions_KeepsTheSpeedThatWasSet()
+        {
+            List<AnimationClip> clips = CreateClips("idle", "walk");
+            AnimatorController controller = ClipControllerBuilder.Build(_controllerPath, clips, _report);
+            FindState(controller.layers[0].stateMachine, "walk").speed = 2f;
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            var options = new ClipOptions();
+            options.Set("walk", ClipFlags.Loop);
+            options.SetSpeed("idle", 3f);
+
+            ClipControllerBuilder.Build(_controllerPath, clips, _report, options);
+
+            AssetDatabase.ImportAsset(_controllerPath, ImportAssetOptions.ForceUpdate);
+            Assert.That(FindState(LoadStateMachine(), "walk").speed, Is.EqualTo(2f));
+            Assert.That(FindState(LoadStateMachine(), "idle").speed, Is.EqualTo(3f));
+        }
+
+        [Test]
+        public void Build_SpeedForAStateThatIsLeftAlone_KeepsItsSpeed()
+        {
+            List<AnimationClip> clips = CreateClips("idle", "walk");
+            AnimationClip foreignClip = CreateClips("limp")[0];
+            AnimatorController controller = ClipControllerBuilder.Build(_controllerPath, clips, _report);
+            var blendTree = new BlendTree { name = "blend" };
+            AssetDatabase.AddObjectToAsset(blendTree, controller);
+            FindState(controller.layers[0].stateMachine, "idle").motion = blendTree;
+            FindState(controller.layers[0].stateMachine, "walk").motion = foreignClip;
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            var options = new ClipOptions();
+            options.SetSpeed("idle", 3f);
+            options.SetSpeed("walk", 3f);
+
+            ClipControllerBuilder.Build(_controllerPath, clips, _report, options);
+
+            Assert.That(FindState(LoadStateMachine(), "idle").speed, Is.EqualTo(1f));
+            Assert.That(FindState(LoadStateMachine(), "walk").speed, Is.EqualTo(1f));
+        }
+
+        [Test]
         public void CheckTarget_NothingOrAController_CanBeUsed()
         {
             Assert.That(ClipControllerBuilder.CheckTarget(_controllerPath, _report), Is.True);

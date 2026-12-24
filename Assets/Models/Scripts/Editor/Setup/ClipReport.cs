@@ -14,8 +14,20 @@ namespace AngryKoala.Models
         public bool IsLooping { get; }
         public ClipFlags Flags { get; }
 
+        /// <summary>
+        /// The first frame of the take that the clip keeps, after the run.
+        /// </summary>
+        public float FirstFrame { get; }
+
+        public float LastFrame { get; }
+
+        /// <summary>
+        /// The speed that the clip options asked for, null when they asked for none.
+        /// </summary>
+        public float? Speed { get; }
+
         internal ClipReport(string name, float length, float frameRate, bool isHumanMotion, bool isLooping,
-            ClipFlags flags)
+            ClipFlags flags, float firstFrame, float lastFrame, float? speed)
         {
             Name = name;
             Length = length;
@@ -23,6 +35,9 @@ namespace AngryKoala.Models
             IsHumanMotion = isHumanMotion;
             IsLooping = isLooping;
             Flags = flags;
+            FirstFrame = firstFrame;
+            LastFrame = lastFrame;
+            Speed = speed;
         }
     }
 }

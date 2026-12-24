@@ -72,7 +72,7 @@ namespace AngryKoala.Models.Tests
             var report = new ModelSetupReport();
 
             report.AddClip(new ClipReport("idle", 1.5f, 30f, isHumanMotion: true, isLooping: false,
-                ClipFlags.Loop));
+                ClipFlags.Loop, firstFrame: 1f, lastFrame: 46f, speed: 1.5f));
             report.AddCopiedPath("Assets/A.fbx");
             report.AddCopiedPath("Assets/A.fbm/A_basecolor.png");
 
@@ -83,6 +83,9 @@ namespace AngryKoala.Models.Tests
             Assert.That(report.Clips[0].IsHumanMotion, Is.True);
             Assert.That(report.Clips[0].IsLooping, Is.False);
             Assert.That(report.Clips[0].Flags, Is.EqualTo(ClipFlags.Loop));
+            Assert.That(report.Clips[0].FirstFrame, Is.EqualTo(1f));
+            Assert.That(report.Clips[0].LastFrame, Is.EqualTo(46f));
+            Assert.That(report.Clips[0].Speed, Is.EqualTo(1.5f));
             Assert.That(report.CopiedPaths,
                 Is.EqualTo(new[] { "Assets/A.fbx", "Assets/A.fbm/A_basecolor.png" }));
         }
