@@ -75,7 +75,7 @@ A model importer's user data holds up to two parts: `Setup` is the options text 
 
 ### Clips
 
-`ClipSetup.Run` sets a clips file to Humanoid with the avatar copied from the character's model and the same scale factor, applies the flags of each clip, and has `ClipControllerBuilder` make or update `<clips file name>.controller`. `WrapperPrefab.SetController` puts it on the `Animator` of the prefab's `Model`. The prefab and the controller path are checked before the importer is touched. A state keeps a motion that is not a clip of this file, and a run in which no clip is human motion fails before the controller is built.
+`ClipSetup.Run` sets a clips file to Humanoid with the avatar copied from the character's model and the same scale factor, applies the flags and the frames of each clip, and has `ClipControllerBuilder` make or update `<clips file name>.controller`, with the speeds that the options give. The frames are checked against the take's own range (the importer's `defaultClipAnimations`, by `takeName`) before any clip setting or the stored options change. `WrapperPrefab.SetController` puts it on the `Animator` of the prefab's `Model`. The prefab and the controller path are checked before the importer is touched. A state keeps a motion that is not a clip of this file, and a run in which no clip is human motion fails before the controller is built.
 
 ## Conventions and gotchas
 
@@ -87,6 +87,7 @@ A model importer's user data holds up to two parts: `Setup` is the options text 
 - Unity stores the bone mapping and the skeleton it worked out in the model's `.meta` the second time the import settings are saved, and from then on builds the avatar from that copy, also when the file got another skeleton. `ModelImportSettings.ClearBoneMapping` empties both for a character and for a clips file that makes its own avatar, so every setup works them out from the file. After a model setup the `.meta` holds neither; a clips file is saved twice in a run, so its `.meta` holds the copy worked out in that run. A clips file with a copied avatar takes the model's skeleton again at every run. A changed `globalScale` alone does not make a stored copy stale (measured). `AvatarSetup.Describe` counts the human bones on the avatar, because the importer holds the mapping only while it is in memory from an import.
 - The material is changed in place, and only the values the builder owns. Do not recreate it: scenes and people hold on to it.
 - Check before changing. A failure that could have been found before the importer was touched belongs in the checks at the top of `SetUp` or `ClipSetup.Run`.
+- The `Clips` text that the previous run stored decides whether a clip's first or last frame is put back to the take's own, so `ClipSetup` reads it before it stores the new one. A bound that no run asked for is never touched: it may have been set by hand.
 - `ModelCommands` must not throw, whatever it is given. `ModelCommandsTests` pins its signatures down through reflection, because agents call it by name with strings.
 - After `SaveAndReimport`, get the importer and the assets again. The old references are stale.
 - Numbers in text are written and read with the invariant culture, through `KeyValueText`.

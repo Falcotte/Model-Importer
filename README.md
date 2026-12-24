@@ -118,7 +118,12 @@ public sealed class ClipOptions
 {
     public IReadOnlyList<string> ClipNames { get; }
     public bool TryGetFlags(string clipName, out ClipFlags flags);
-    public void Set(string clipName, ClipFlags flags);
+    public bool TryGetFirstFrame(string clipName, out float firstFrame);   // false when there is no such value
+    public bool TryGetLastFrame(string clipName, out float lastFrame);
+    public bool TryGetSpeed(string clipName, out float speed);
+    public void Set(string clipName, ClipFlags flags);                     // keeps the clip's values
+    public void SetFrames(string clipName, float? firstFrame, float? lastFrame);   // null takes a value away
+    public void SetSpeed(string clipName, float? speed);
     public static bool TryParse(string text, out ClipOptions options, out string error);
     public string ToText();
 }
@@ -148,7 +153,8 @@ public sealed class ModelSetupReport
     public bool IsAvatarValid { get; }
     public bool IsAvatarHuman { get; }
     public int HumanBoneCount { get; }
-    public IReadOnlyList<ClipReport> Clips { get; }      // Name, Length, FrameRate, IsHumanMotion, IsLooping, Flags
+    public IReadOnlyList<ClipReport> Clips { get; }      // Name, Length, FrameRate, IsHumanMotion, IsLooping, Flags,
+                                                         // FirstFrame, LastFrame, Speed (float?, as asked for)
     public IReadOnlyList<string> CopiedPaths { get; }
 
     // Every line, then every warning as "warning: ...", then one last line: "RESULT: DONE <summary>" or
@@ -189,7 +195,7 @@ Width is X, height is Y and depth is Z, as Unity shows the model.
 
 ## Clip options text
 
-`ClipOptions.TryParse` and `ModelCommands.SetUpClips` read `clip=flag,flag|clip=flag|clip`, for example `idle=loop|walk=loop,inPlace,centred|jump`. A clip that is not listed gets no flag. A listed clip that the file does not hold gives a warning.
+`ClipOptions.TryParse` and `ModelCommands.SetUpClips` read `clip=flag,key:value|clip=flag|clip`, for example `idle=loop|slash=from:40,to:88,speed:1.5|walk=loop,inPlace,centred|jump`. Flags and values are separated by commas, in any order. A clip that is not listed gets no flag. A listed clip that the file does not hold gives a warning.
 
 | Flag | Meaning |
 |---|---|
@@ -200,9 +206,23 @@ Width is X, height is Y and depth is Z, as Unity shows the model.
 
 Turning and height always stay in the pose.
 
+| Value | Meaning |
+|---|---|
+| `from:<frame>` | The first frame of the take that the clip keeps. 0 or above. |
+| `to:<frame>` | The last frame of the take that the clip keeps. Above `from` when both are given. |
+| `speed:<number>` | The speed of the clip's state in the controller. Above 0. |
+
+Numbers are written with a dot for decimals. An unknown key, a key given twice in one entry or a bad value is an error.
+
+The frames are those of the clip's import settings, and they have to lie inside the take's own range. A run that asks for frames outside it fails: the clip settings and the stored options are unchanged, the rig settings stay changed. Each of the two bounds is handled by itself. A bound that is given is set. A bound that the last run gave and this run does not goes back to the take's own. Any other bound is left as it is, so a take that was split or trimmed by hand stays that way. Options that hold `[` or `]` are not stored, so the frames of such a run are not put back by a later one.
+
+A speed is only set when the options ask for one. A run without `speed` leaves the state's speed as it is, also one that an earlier run set.
+
+The report line of each clip ends with its frames, such as `frames 40 to 88 of the take's 0 to 158`, and with `speed 1.5` when a speed was asked for.
+
 The controller is `<clips file name>.controller` beside the clips file: one state per clip, named after it, and no transitions. The default state is `idle` when there is such a clip, otherwise the first clip. A controller that is there is kept. Missing states are added, and a state named like a clip gets that clip when it is empty or holds a clip of this same file. A state that holds something else is left alone and named in the report: a blend tree, or a clip from another file such as an edited copy.
 
-The text of the last run is kept in the clips file's import settings, and the window offers it again. A run replaces the flags of every clip: one that is not listed gets none.
+The text of the last run is kept in the clips file's import settings, and the window offers it again. A run replaces the flags of every clip: one that is not listed gets none. Frames and speeds follow the rules above.
 
 ## Calling it from an agent
 

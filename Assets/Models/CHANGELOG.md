@@ -13,6 +13,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - `ModelCommands` with `SetUpModel`, `SetUpClips`, `CreatePlaceholder` and `CopyIntoProject`: the same four with text in and text out, for an agent. They never throw, and the last line of what they return is `RESULT: DONE ...` or `RESULT: FAILED ...`.
 - `ModelSetupOptions` with the text form `key=value;key=value` (`kind`, `look`, `size`, `sizeAxis`, `pivot`, `outlineWidth`, `baseColor`, `prefab`), and the enums `ModelKind`, `ModelLook`, `SizeAxis` and `ModelPivot`.
 - `ClipOptions` with the text form `clip=flag,flag|clip=flag`, and `ClipFlags` (`Loop`, `InPlace`, `Blend` and `Centred`).
+- The clip values `from`, `to` and `speed` in the clip options text: a clip keeps only that part of its take, and its state in the controller gets that speed. A frame that the last run gave and this one does not goes back to the take's own. `ClipReport` carries `FirstFrame`, `LastFrame` and `Speed`.
 - `ModelSetupReport` and the `ClipReport` readonly struct: what a setup did, its warnings, and `ToText()` and `WriteTo(string filePath)`.
 - `WrapperPrefab.GetDefaultPath(string modelPath)` and `WrapperPrefab.ModelChildName`.
 - Editor window `Angry Koala/Models/Model Setup`, with the sections Model, Clips and Placeholder and the last report. It offers the options of the last run again and says when a stored path no longer leads to a file.
