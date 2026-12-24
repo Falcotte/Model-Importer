@@ -214,6 +214,24 @@ namespace AngryKoala.Models.Tests
             Assert.That(_window.ClipOptionsText, Is.EqualTo("idle=loop"));
         }
 
+        // The stored text is written in another order than the typed one.
+        [Test]
+        public void ClipModel_ChosenAfterARunWithValues_ReplacesTheTypedText()
+        {
+            IReadOnlyList<string> paths = _testAssets.CopyAll("FigureClips.fbx", "Figure.fbx");
+            SetUserData(paths[1], ImporterUserData.Set(string.Empty, ClipSetup.OptionsUserDataKey, "idle=loop"));
+            var importer = (ModelImporter)AssetImporter.GetAtPath(paths[0]);
+            float from = importer.defaultClipAnimations.Single(take => take.name == "walk").firstFrame + 5f;
+            _window.ClipModel = Load(paths[0]);
+            _window.ClipOptionsText = $"walk=speed:1.50,from:{from},loop";
+
+            ModelSetupReport report = _window.RunClipSetup();
+            _window.ClipModel = Load(paths[1]);
+
+            Assert.That(report.Succeeded, Is.True, report.Failure);
+            Assert.That(_window.ClipOptionsText, Is.EqualTo("idle=loop"));
+        }
+
         [Test]
         public void ClipModel_ChosenAfterARunThatCouldNotStoreItsText_KeepsTheTypedText()
         {
