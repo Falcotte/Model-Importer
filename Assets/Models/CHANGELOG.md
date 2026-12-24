@@ -6,7 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
-- `ModelSetup.SetUp(string modelPath, ModelSetupOptions options)`: import settings, a size in metres through the importer's scale factor, a material, a Humanoid avatar for a character and a wrapper prefab. A prefab that is there already keeps its model when it is the same file, with what was added under it.
+- `ModelSetup.SetUp(string modelPath, ModelSetupOptions options)`: import settings, a size in metres through the importer's scale factor, a material, a Humanoid avatar for a character and a wrapper prefab. A prefab that is there already keeps its model when it is the same file, with what was added under it. A character's bone mapping is worked out from the file at every setup.
 - `ModelSetup.SetUpClips(string clipModelPath, string avatarModelPath, ClipOptions options, string prefabPath)`: the avatar copied from the character's model, the loop and root motion settings of each clip, and an animator controller with one state per clip. The clip options text of the last run is kept in the clips file's import settings.
 - `ModelSetup.CreatePlaceholder(string prefabPath, Vector3 size)`: a wrapper prefab with a box that a model later replaces.
 - `ModelSetup.CopyIntoProject(string sourceFilePath, string targetFolder, string newName)`: copies a file into the project, with the `.fbm` folder of a model.

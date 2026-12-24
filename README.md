@@ -34,7 +34,7 @@ Minimum Unity version: 6000.3 (from `package.json`). Developed on Unity 6000.6.4
 
 1. Checks the model path, the options, the shader, the material and the prefab. Nothing is changed when a check fails.
 2. Measures the model from its vertices.
-3. Sets the import settings: no imported materials, cameras, lights or visibility. A prop gets no rig and no animation. A character gets a Humanoid avatar made from the model.
+3. Sets the import settings: no imported materials, cameras, lights or visibility. A prop gets no rig and no animation. A character gets a Humanoid avatar made from the model. Its bone mapping is worked out from the file at every setup, so a regenerated model with another skeleton gets an avatar that fits it. A mapping corrected by hand in the avatar's configuration is replaced by the next setup.
 4. With a `size`, sets the importer's scale factor so that the model measures that many metres. The prefab keeps a scale of 1.
 5. For the `cel` look with an outline, writes the outline bake settings into the importer's user data. The bake then runs on every import of that model.
 6. Imports the model again. For a character it then checks the avatar. Without a valid human avatar the setup fails here: the import settings stay changed, and no material or prefab is written.
@@ -42,7 +42,7 @@ Minimum Unity version: 6000.3 (from `package.json`). Developed on Unity 6000.6.4
 8. Builds the wrapper prefab `Chest.prefab` beside the model: an empty root with the model as its child `Model`. A prefab that is there already is kept, see below.
 9. Returns a report.
 
-`ModelSetup.SetUpClips` does the same for a file that holds the character with its animation clips: Humanoid, the avatar copied from the character's model, the root motion settings of each clip, a controller with one state per clip, and that controller on the prefab's `Animator`.
+`ModelSetup.SetUpClips` does the same for a file that holds the character with its animation clips: Humanoid, the avatar copied from the character's model, the root motion settings of each clip, a controller with one state per clip, and that controller on the prefab's `Animator`. A clips file takes the model's skeleton again at every run, and one that makes its own avatar has it worked out from the file at every run, so a regenerated clips file is put right by running the setup again. A mapping corrected by hand in such a file's avatar is replaced by the next run, as for a model.
 
 ### A prefab that is there already
 
@@ -299,7 +299,8 @@ What it needs and what it does not do:
 
 - Refer to the wrapper prefab, never to the model file. The model comes in with a rotation and gets replaced when it is regenerated.
 - Put components and children on the prefab's root where you can. What is added under `Model`, such as a socket under a hand bone, stays while the model keeps its file. It goes when the model is set up from a file with another name. Not tried: an object under a bone that the regenerated model no longer has.
-- After a model was regenerated, put the new file where the old one was, under the same name and with its `.meta` kept, and run the setup again with the same options. The window and the importer's user data remember them.- After changing a character's size, set its clips up again. The clips file takes its scale from the character's model. The setup warns about it.
+- After a model was regenerated, put the new file where the old one was, under the same name and with its `.meta` kept, and run the setup again with the same options. The window and the importer's user data remember them. For a character the setup is what makes the avatar fit the new file: until it has run, Unity may still build the avatar from the skeleton of the old one.
+- After changing a character's size, set its clips up again. The clips file takes its scale from the character's model. The setup warns about it.
 - A model under `Packages/` is read-only and cannot be set up. Copy it under `Assets` first.
 - A prefab variant cannot be the wrapper.
 - A second setup with the same options changes nothing.
