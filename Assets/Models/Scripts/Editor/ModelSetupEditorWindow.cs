@@ -633,9 +633,9 @@ namespace AngryKoala.Models
 
             _clipModelContent ??= new GUIContent("Clips model", "The model file that holds the animation clips.");
             _clipOptionsContent ??= new GUIContent("Clip options",
-                "clip=flag,flag|clip=flag, for example idle=loop|walk=loop,inPlace. Flags: loop, inPlace, blend, " +
-                "centred. Values: from:<frame> and to:<frame> keep only that part of the take, speed:<number> is " +
-                "the speed of the clip's state. A clip that is not listed gets no flag.");
+                "clip=flag,key:value|clip=flag|clip, for example idle=loop|walk=loop,inPlace. Flags: loop, " +
+                "inPlace, blend, centred. Values: from:<frame> and to:<frame> keep only that part of the take, " +
+                "speed:<number> is the speed of the clip's state. A clip that is not listed gets no flag.");
             _setUpClipsContent ??= new GUIContent("Set up clips");
 
             _placeholderPathContent ??= new GUIContent("Prefab path",

@@ -1,9 +1,11 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
 
 namespace AngryKoala.Models.Tests
 {
@@ -223,7 +225,7 @@ namespace AngryKoala.Models.Tests
             var importer = (ModelImporter)AssetImporter.GetAtPath(paths[0]);
             float from = importer.defaultClipAnimations.Single(take => take.name == "walk").firstFrame + 5f;
             _window.ClipModel = Load(paths[0]);
-            _window.ClipOptionsText = $"walk=speed:1.50,from:{from},loop";
+            _window.ClipOptionsText = FormattableString.Invariant($"walk=speed:1.50,from:{from},loop");
 
             ModelSetupReport report = _window.RunClipSetup();
             _window.ClipModel = Load(paths[1]);

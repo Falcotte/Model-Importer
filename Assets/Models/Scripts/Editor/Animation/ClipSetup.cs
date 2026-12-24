@@ -308,8 +308,10 @@ namespace AngryKoala.Models
                     continue;
                 }
 
-                float firstFrame = givesFirst ? givenFirst : restoresFirst ? take.firstFrame : clipAnimation.firstFrame;
-                float lastFrame = givesLast ? givenLast : restoresLast ? take.lastFrame : clipAnimation.lastFrame;
+                float firstFrame = ChooseBound(givesFirst, givenFirst, restoresFirst, take.firstFrame,
+                    clipAnimation.firstFrame);
+                float lastFrame = ChooseBound(givesLast, givenLast, restoresLast, take.lastFrame,
+                    clipAnimation.lastFrame);
 
                 if ((givesFirst || givesLast)
                     && (firstFrame >= lastFrame || firstFrame < take.firstFrame - _frameTolerance
@@ -333,6 +335,18 @@ namespace AngryKoala.Models
             }
 
             return true;
+        }
+
+        // The given bound; without one the take's own when it is put back, else the one that the clip has.
+        private static float ChooseBound(bool isGiven, float givenBound, bool isRestored, float takeBound,
+            float clipBound)
+        {
+            if (isGiven)
+            {
+                return givenBound;
+            }
+
+            return isRestored ? takeBound : clipBound;
         }
 
         // The importer's default entry of each take, which has the take's own range.
@@ -412,14 +426,18 @@ namespace AngryKoala.Models
                 options.TryGetFlags(clip.name, out ClipFlags flags);
                 string flagsText = ClipOptions.GetFlagsText(flags);
                 float? speed = options.TryGetSpeed(clip.name, out float askedSpeed) ? askedSpeed : null;
-                ModelImporterClipAnimation clipAnimation = clipAnimations[clip.name];
+                bool hasSettings =
+                    clipAnimations.TryGetValue(clip.name, out ModelImporterClipAnimation clipAnimation);
+                float firstFrame = hasSettings ? clipAnimation.firstFrame : float.NaN;
+                float lastFrame = hasSettings ? clipAnimation.lastFrame : float.NaN;
+                string framesText = hasSettings ? DescribeFrames(clipAnimation, takes) : "frames not known";
 
                 report.AddClip(new ClipReport(clip.name, clip.length, clip.frameRate, clip.isHumanMotion,
-                    clip.isLooping, flags, clipAnimation.firstFrame, clipAnimation.lastFrame, speed));
+                    clip.isLooping, flags, firstFrame, lastFrame, speed));
                 report.Add($"clip '{clip.name}': {Format(clip.length)} s at {Format(clip.frameRate)} fps, human " +
                            $"motion {clip.isHumanMotion}, loop {clip.isLooping}, flags " +
-                           $"{(flagsText.Length == 0 ? "none" : flagsText)}, {DescribeFrames(clipAnimation, takes)}" +
-                           $"{(speed.HasValue ? $", speed {Format(speed.Value)}" : string.Empty)}");
+                           $"{(flagsText.Length == 0 ? "none" : flagsText)}, {framesText}" +
+                           $"{(speed.HasValue ? $", speed {FormatSpeed(speed.Value)}" : string.Empty)}");
 
                 if (!clip.isHumanMotion)
                 {
@@ -461,6 +479,13 @@ namespace AngryKoala.Models
         private static string Format(float value)
         {
             return value.ToString(_numberFormat, CultureInfo.InvariantCulture);
+        }
+
+        // A speed is above 0, so one that would round to 0 is written in full.
+        private static string FormatSpeed(float speed)
+        {
+            string text = Format(speed);
+            return text == "0" ? KeyValueText.FormatNumber(speed) : text;
         }
     }
 }

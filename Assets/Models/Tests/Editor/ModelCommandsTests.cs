@@ -66,6 +66,34 @@ namespace AngryKoala.Models.Tests
         }
 
         [Test]
+        public void SetUpClips_FramesAndSpeed_ReportsThemAndEndsInDone()
+        {
+            string path = _testAssets.Copy("FigureClips.fbx");
+            ModelImporterClipAnimation take = GetTake(path, "walk");
+            float from = take.firstFrame + 5f;
+            float to = take.lastFrame - 10f;
+
+            string text = ModelCommands.SetUpClips(path, null,
+                FormattableString.Invariant($"walk=from:{from},to:{to},speed:1.5"), null, null);
+
+            Assert.That(GetLastLine(text), Does.StartWith(_done), text);
+            Assert.That(text, Does.Contain(FormattableString.Invariant(
+                $"frames {from} to {to} of the take's {take.firstFrame} to {take.lastFrame}, speed 1.5")));
+        }
+
+        [Test]
+        public void SetUpClips_FramesOutsideTheTake_EndsInFailed()
+        {
+            string path = _testAssets.Copy("FigureClips.fbx");
+            ModelImporterClipAnimation take = GetTake(path, "walk");
+
+            string text = ModelCommands.SetUpClips(path, null,
+                FormattableString.Invariant($"walk=to:{take.lastFrame + 10f}"), null, null);
+
+            Assert.That(GetLastLine(text), Does.StartWith(_failed).And.Contain("the clip 'walk' cannot keep frames"));
+        }
+
+        [Test]
         public void CreatePlaceholder_GoodText_EndsInDone()
         {
             string prefabPath = $"{_testAssets.Folder}/Stand.prefab";
@@ -200,6 +228,12 @@ namespace AngryKoala.Models.Tests
                 .Invoke(null, new object[] { path, "kind=prop;look=lit", null });
 
             Assert.That(GetLastLine(text), Does.StartWith(_done));
+        }
+
+        private static ModelImporterClipAnimation GetTake(string path, string clipName)
+        {
+            var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+            return importer.defaultClipAnimations.Single(entry => entry.name == clipName);
         }
 
         private static string GetLastLine(string text)

@@ -80,6 +80,12 @@ namespace AngryKoala.Models
                 throw new ArgumentException($"{problem}: '{clipName}'");
             }
 
+            // Taking a value away from a clip that is not listed does not list it.
+            if (!firstFrame.HasValue && !lastFrame.HasValue && !_entriesByClip.ContainsKey(clipName))
+            {
+                return;
+            }
+
             Entry entry = GetOrAddEntry(clipName);
             entry.FirstFrame = firstFrame;
             entry.LastFrame = lastFrame;
@@ -96,6 +102,11 @@ namespace AngryKoala.Models
             if (problem != null)
             {
                 throw new ArgumentException($"{problem}: '{clipName}'", nameof(speed));
+            }
+
+            if (!speed.HasValue && !_entriesByClip.ContainsKey(clipName))
+            {
+                return;
             }
 
             GetOrAddEntry(clipName).Speed = speed;
@@ -141,7 +152,7 @@ namespace AngryKoala.Models
             string[] parts = entry.Split(_flagsSeparator);
             if (parts.Length > 2)
             {
-                error = $"not 'clip=flag,flag': '{entry}'";
+                error = $"not 'clip=flag,key:value': '{entry}'";
                 return false;
             }
 
@@ -332,7 +343,7 @@ namespace AngryKoala.Models
             return speed <= 0f ? $"'{_speedKey}' has to be above 0" : null;
         }
 
-        // No value is as good as a finite one.
+        // Null means that no value was given, which is allowed.
         private static bool IsFinite(float? value)
         {
             return !value.HasValue || (!float.IsNaN(value.Value) && !float.IsInfinity(value.Value));

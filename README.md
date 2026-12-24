@@ -214,11 +214,15 @@ Turning and height always stay in the pose.
 
 Numbers are written with a dot for decimals. An unknown key, a key given twice in one entry or a bad value is an error.
 
-The frames are those of the clip's import settings, and they have to lie inside the take's own range. A run that asks for frames outside it fails: the clip settings and the stored options are unchanged, the rig settings stay changed. Each of the two bounds is handled by itself. A bound that is given is set. A bound that the last run gave and this run does not goes back to the take's own. Any other bound is left as it is, so a take that was split or trimmed by hand stays that way. Options that hold `[` or `]` are not stored, so the frames of such a run are not put back by a later one.
+The frames are those of the clip's import settings, and they have to lie inside the take's own range; a frame may be off that range by up to 0.001 of a frame. A run that asks for frames outside it fails: the clip settings and the stored options are unchanged, the rig settings stay changed. Each of the two bounds is handled by itself. A bound that is given is set. A bound that the last run gave and this run does not goes back to the take's own. Any other bound is left as it is, so a take that was split or trimmed by hand stays that way. Options that hold `[` or `]` are not stored, so the frames of such a run are not put back by a later one.
+
+When the take that a clip was cut from is no longer in the file, there is no range to check against. A run that gives frames for such a clip, or would put them back, then warns that they are left as they are, and changes neither.
+
+After the clips file was made again, for example with another length, a run that gives only one of `from` and `to` is checked together with the other bound that the clip already has (the take's own when the last run gave that one). It can then fail, or cut differently than you expect. Giving both avoids it.
 
 A speed is only set when the options ask for one. A run without `speed` leaves the state's speed as it is, also one that an earlier run set.
 
-The report line of each clip ends with its frames, such as `frames 40 to 88 of the take's 0 to 158`, and with `speed 1.5` when a speed was asked for.
+The report line of each clip ends with its frames, such as `frames 40 to 88 of the take's 0 to 158`, and with `speed 1.5` only when the options of that run asked for a speed. A speed that the state kept from an earlier run is not named.
 
 The controller is `<clips file name>.controller` beside the clips file: one state per clip, named after it, and no transitions. The default state is `idle` when there is such a clip, otherwise the first clip. A controller that is there is kept. Missing states are added, and a state named like a clip gets that clip when it is empty or holds a clip of this same file. A state that holds something else is left alone and named in the report: a blend tree, or a clip from another file such as an edited copy.
 

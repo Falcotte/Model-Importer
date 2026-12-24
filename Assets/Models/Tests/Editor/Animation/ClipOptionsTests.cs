@@ -35,7 +35,7 @@ namespace AngryKoala.Models.Tests
         [TestCase("walk=Loop", "unknown flag 'Loop'")]
         [TestCase("=loop", "empty clip name")]
         [TestCase("walk|walk=loop", "'walk' is listed twice")]
-        [TestCase("walk=loop=blend", "not 'clip=flag,flag'")]
+        [TestCase("walk=loop=blend", "not 'clip=flag,key:value'")]
         public void TryParse_BadText_FailsWithReason(string text, string expectedError)
         {
             bool isParsed = ClipOptions.TryParse(text, out ClipOptions options, out string error);
@@ -183,6 +183,28 @@ namespace AngryKoala.Models.Tests
 
             AssertValues(options, "walk", null, null, null);
             Assert.That(options.ToText(), Is.EqualTo("walk=loop"));
+        }
+
+        [Test]
+        public void SetFrames_NullForAClipNotListed_DoesNotListIt()
+        {
+            var options = new ClipOptions();
+
+            options.SetFrames("walk", null, null);
+
+            Assert.That(options.ClipNames, Is.Empty);
+            Assert.That(options.ToText(), Is.Empty);
+        }
+
+        [Test]
+        public void SetSpeed_NullForAClipNotListed_DoesNotListIt()
+        {
+            var options = new ClipOptions();
+
+            options.SetSpeed("walk", null);
+
+            Assert.That(options.ClipNames, Is.Empty);
+            Assert.That(options.ToText(), Is.Empty);
         }
 
         [Test]

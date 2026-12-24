@@ -15,7 +15,8 @@ namespace AngryKoala.Models
         public ClipFlags Flags { get; }
 
         /// <summary>
-        /// The first frame of the take that the clip keeps, after the run.
+        /// The first frame of the take that the clip keeps, after the run. It and <see cref="LastFrame"/> are NaN when
+        /// they are not known.
         /// </summary>
         public float FirstFrame { get; }
 
